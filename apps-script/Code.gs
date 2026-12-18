@@ -1,4 +1,4 @@
-const LIMIT = Object.freeze({ rooms: 16, responses: 200, hours: 24, word: 28, prompt: 80 });
+const LIMIT = Object.freeze({ rooms: 16, responses: 200, perVoter: 3, hours: 24, word: 28, prompt: 80 });
 const ID = /^[a-f0-9]{24}$/;
 const SECRET = /^[a-f0-9]{48}$/;
 const NONCE = /^[a-f0-9]{32}$/;
@@ -24,21 +24,24 @@ function validOrigin_(origin) {
 function cloudRequest(op, args) {
   try {
     if (!args || typeof args !== 'object' || Array.isArray(args)) return fail_('INVALID');
-    if (!['join', 'read', 'vote', 'create', 'unlock', 'close', 'remove'].includes(op) ||
-        typeof args.room !== 'string' || !ID.test(args.room)) return fail_('INVALID');
+    if (!['join', 'read', 'vote', 'create', 'unlock', 'close', 'remove', 'sessions'].includes(op) ||
+        (op !== 'sessions' && (typeof args.room !== 'string' || !ID.test(args.room)))) return fail_('INVALID');
     const publicOp = op === 'join' || op === 'vote';
     const props = PropertiesService.getScriptProperties();
     const key = props.getProperty('HOST_KEY');
     if (!SECRET.test(key || '')) return fail_('SETUP');
-    if (op === 'create') {
+    if (op === 'sessions' || op === 'create') {
       if (!sameSecret_(args.key, key)) return fail_('HOST');
+      if (op === 'sessions') return {ok:true, sessions:listSessions_(rooms_(props), Date.now())};
       if (typeof args.join !== 'string' || !ID.test(args.join) || args.join === args.room) return fail_('INVALID');
       if (!cleanPrompt_(args.prompt)) return fail_('PROMPT');
     }
     if (op === 'create' || op === 'unlock') {
       if (!cleanPassword_(args.password)) return fail_('PASSWORD_FORMAT');
     }
-    if (op === 'vote' && (typeof args.voter !== 'string' || !ID.test(args.voter) || !cleanWord_(args.word))) return fail_('WORD');
+    if (op === 'vote' && (!validVoter_(args.voter) || !cleanWord_(args.word))) return fail_('WORD');
+    const slot = args.slot === undefined ? 1 : args.slot; // Accept older Pages tabs, which only send one word.
+    if (op === 'vote' && (!Number.isInteger(slot) || slot < 1 || slot > LIMIT.perVoter)) return fail_('PARTICIPANT_LIMIT');
     if (op === 'remove' && !cleanWord_(args.word)) return fail_('WORD');
     if (['read','close','remove'].includes(op) && (typeof args.grant !== 'string' || !/^[a-f0-9]{64}$/.test(args.grant))) return fail_('AUTH');
     const id = rooms_(props);
@@ -48,7 +51,9 @@ function cloudRequest(op, args) {
       const found = locate_(sheet, args.room, Date.now(), publicOp);
       if (!found.index) return fail_('ROOM');
       if (op === 'read' && !allowed_(args, found.room, key)) return fail_('AUTH');
-      return publicRoom_(found.room, op === 'read');
+      const data = publicRoom_(found.room, op === 'read');
+      if (op === 'join' && validVoter_(args.voter)) data.used = voterWords_(found.room, voterKey_(args.voter)).length;
+      return data;
     }
     const lock = LockService.getScriptLock();
     if (!lock.tryLock(2500)) return fail_('BUSY');
@@ -101,17 +106,25 @@ function cloudRequest(op, args) {
       }
       const word = cleanWord_(args.word);
       if (room.removed.includes(wordKey_(found.id, word, key))) return fail_('REMOVED');
-      const voter = hash_(args.voter).slice(0, 24);
-      const prior = room.entries.find(e => e[0] === voter);
-      if (prior) return prior[1] === word ? { ok: true } : fail_('ALREADY');
+      const voter = voterKey_(args.voter);
+      const prior = voterWords_(room, voter);
+      if (slot <= prior.length) return prior[slot - 1][1] === word ? voteResult_(room, prior.length) : fail_('ALREADY');
+      if (slot !== prior.length + 1) return fail_('SLOT');
+      if (prior.length >= LIMIT.perVoter) return fail_('PARTICIPANT_LIMIT');
       if (room.closed) return fail_('CLOSED');
       if (room.entries.length >= LIMIT.responses) return fail_('FULL');
       room.entries.push([voter, word]);
       write_(sheet, found.index, found.id, room);
-      return { ok: true };
+      return voteResult_(room, prior.length + 1);
     } finally { lock.releaseLock(); }
   } catch (_) { return fail_('ERROR'); }
 }
+
+function validVoter_(value) { return typeof value === 'string' && ID.test(value); }
+function voterKey_(value) { return hash_(value).slice(0, 24); }
+// Removed words retain an empty slot, so deletion cannot reset a participant's allowance.
+function voterWords_(room, voter) { return room.entries.filter(e => e[0] === voter); }
+function voteResult_(room, used) { return {ok: true, used, full: room.entries.length >= LIMIT.responses, closed: room.closed}; }
 
 function cleanPassword_(value) {
   if (typeof value !== 'string' || value.length > 128) return '';
@@ -147,8 +160,21 @@ function writeCells_(sheet, range, values) {
   Sheets.Spreadsheets.Values.update({values}, sheet, range, {valueInputOption: 'RAW'});
 }
 
+function roomRows_(sheet) { return Sheets.Spreadsheets.Values.get(sheet, 'Rooms!A2:B' + (LIMIT.rooms + 1)).values || []; }
+
+function listSessions_(sheet, now) {
+  if (!sheet) return [];
+  const result = [];
+  for (const [key,payload] of roomRows_(sheet)) {
+    if (!key || !payload || !key.startsWith('r_') || !ID.test(key.slice(2))) continue;
+    const room = JSON.parse(payload);
+    if (room.closes > now) result.push({id:key.slice(2), prompt:room.prompt, closed:room.closed, expires:room.closes});
+  }
+  return result.sort((a,b) => Number(a.closed) - Number(b.closed) || b.expires - a.expires);
+}
+
 function locate_(sheet, id, now, audience) {
-  const slots = Sheets.Spreadsheets.Values.get(sheet, 'Rooms!A2:B' + (LIMIT.rooms + 1)).values || [];
+  const slots = roomRows_(sheet);
   let firstFree = 0;
   for (let i = 0; i < slots.length; i++) {
     const [key, payload] = slots[i];

@@ -1,6 +1,7 @@
 import { SCRIPT_URL } from './config.js';
-import { connect, randomHex, scriptEndpoint } from './transport.js?v=20261218-2';
-import { paintCloud } from './cloud.js';
+import { connect, randomHex, scriptEndpoint } from './transport.js?v=20261218-3';
+import { paintCloud } from './cloud.js?v=20261218-3';
+import { wordsCsv } from './export.js?v=20261218-3';
 import { qrImage } from './qr.js';
 
 const SAMPLE = {
@@ -15,7 +16,8 @@ const errors = {
   AUTH: 'סיסמת התצוגה לא מתאימה.', AUTH_RATE: 'יותר מדי ניסיונות. חכו דקה ונסו שוב.',
   PASSWORD_FORMAT: 'סיסמת התצוגה צריכה להכיל בין 6 ל־64 תווים.',
   WORD: 'כתבו עד 28 תווים, באותיות או מספרים.', REMOVED: 'המילה הזאת לא זמינה בסבב. אפשר לבחור מילה אחרת.',
-  ALREADY: 'כבר שלחתם תשובה לסבב הזה.', BUSY: 'יש עומס רגעי. נסו שוב בעוד כמה שניות.',
+  ALREADY: 'התשובה הקודמת כבר נקלטה.', SLOT: 'אפשר לשלוח תשובה אחת בכל פעם.',
+  PARTICIPANT_LIMIT: 'כבר שלחתם את כל 3 המילים לסבב הזה.', BUSY: 'יש עומס רגעי. נסו שוב בעוד כמה שניות.',
   FULL: 'הסבב הגיע למספר התשובות המרבי.', CLOSED: 'הסבב נסגר.',
   ROOM_LIMIT: 'אין מקום לסבב חדש כרגע. נסו שוב מאוחר יותר.'
 };
@@ -27,8 +29,8 @@ const storage = {
   get(name) { try { return sessionStorage.getItem(`word-cloud:${name}`); } catch { return null; } },
   set(name, val) { try { sessionStorage.setItem(`word-cloud:${name}`, val); } catch { /* This tab still works. */ } }
 };
-let api, grant, snapshot, words = [], paintKey = '', poll, statusKind, createAttempt, audienceVoter, mutating = false, pollEpoch = 0;
-function show(view) { for (const id of ['home', 'audience', 'gate', 'stage']) { if ($(id)) $(id).hidden = id !== view; } }
+let api, grant, snapshot, words = [], paintKey = '', poll, statusKind, createAttempt, audienceVoter, audienceUsed = 0, sending = false, mutating = false, pollEpoch = 0;
+function show(view) { for (const id of ['home', 'audience', 'gate', 'display-loading', 'stage']) { if ($(id)) $(id).hidden = id !== view; } }
 function status(message, kind = '') { statusKind = kind; $('status').textContent = message || ''; $('status').hidden = !message; }
 function explain(err) { return errors[err?.message] || errors.ERROR; }
 async function request(op, args) {
@@ -40,22 +42,34 @@ async function request(op, args) {
   return result;
 }
 function enabled() { try { return !!scriptEndpoint(SCRIPT_URL); } catch { return false; } }
-function markAnswered() {
-  $('vote').hidden = true;
-  $('thanks').hidden = false;
-  status();
+const wordLabels = ['המילה הראשונה שלכם', 'המילה השנייה שלכם', 'המילה השלישית שלכם'];
+const progressLabels = ['', '✓ מילה אחת נשלחה. נשארו שתיים.', '✓ שתי מילים נשלחו. נשארה אחת.', '✓ שלוש המילים שלכם נשלחו.'];
+function voterId() {
+  if (!audienceVoter) audienceVoter = storage.get(`voter:${room}`);
+  if (!/^[a-f0-9]{24}$/.test(audienceVoter || '')) audienceVoter = randomHex(12);
+  storage.set(`voter:${room}`, audienceVoter);
+  return audienceVoter;
+}
+function renderAudience(data) {
+  if (Number.isInteger(data.used) && data.used >= 0) audienceUsed = Math.min(3, data.used);
+  const stopped = data.closed || data.full;
+  $('vote').hidden = audienceUsed >= 3 || stopped;
+  $('word-label').textContent = wordLabels[Math.min(audienceUsed, 2)];
+  $('thanks').hidden = audienceUsed === 0;
+  $('thanks').textContent = demo ? (audienceUsed === 3 ? '✓ כך נראה הסיום. לא נשמרו מילים.' : `✓ הדגמה: ${audienceUsed} מתוך 3. אפשר להמשיך.`) :
+    (stopped && audienceUsed > 0 && audienceUsed < 3 ? `✓ מספר מילים שנשלחו: ${audienceUsed}.` : progressLabels[audienceUsed]);
+  status(stopped ? errors[data.closed ? 'CLOSED' : 'FULL'] : '');
 }
 async function join() {
   $('retry-join').hidden = true;
   status();
   try {
-    const data = await request('join', { room });
+    const data = await request('join', { room, voter: voterId() });
     $('question-audience').textContent = data.prompt;
-    if (storage.get(`answered:${room}`)) markAnswered();
-    else if (data.closed || data.full) status(errors[data.closed ? 'CLOSED' : 'FULL']);
-    else $('vote').hidden = false;
+    renderAudience(data);
   } catch (err) {
     $('question-audience').textContent = 'לא ניתן לפתוח את הסבב';
+    $('vote').hidden = true;
     status(explain(err));
     $('retry-join').hidden = ['ROOM', 'SETUP'].includes(err?.message);
   }
@@ -107,7 +121,8 @@ function render() {
   $('cloud-limit').textContent = drawn < words.length ? `מוצגות ${drawn} מתוך ${words.length} מילים, לפי שכיחות.` : '';
 }
 function moderationView() {
-  $('moderate').hidden = demo || words.length === 0;
+  $('moderate').hidden = demo;
+  $('export-words').disabled = words.length === 0;
   const list = $('moderate-words');
   const existing = new Map(Array.from(list.children).map(li => [li.dataset.word, li]));
   for(const [i, {word,count}] of words.entries()) {
@@ -180,6 +195,36 @@ async function change(op, extra, success) {
   catch(err) { status(explain(err)); }
   finally { mutating = false; scheduleRead(); }
 }
+$('list-sessions')?.addEventListener('submit', async e => {
+  e.preventDefault();
+  const input = $('list-key');
+  const key = input.value.trim().toLowerCase();
+  const button = e.currentTarget.querySelector('button');
+  $('all-sessions-list').hidden = true;
+  $('all-sessions-empty').hidden = true;
+  $('all-sessions-list').replaceChildren();
+  if (!/^[a-f0-9]{48}$/.test(key)) { status(errors.HOST); return; }
+  button.disabled = true;
+  status('טוען את הסבבים…');
+  try {
+    const data = await request('sessions', {key});
+    input.value = '';
+    const items = data.sessions.map(({id,prompt,closed}) => {
+      const li = document.createElement('li');
+      const link = document.createElement('a');
+      link.href = `./display.html#${id}`;
+      const title = document.createElement('bdi'); title.textContent = prompt;
+      const state = document.createElement('span'); state.className = 'session-state'; state.textContent = closed ? 'סגור' : 'פתוח';
+      link.append(title,state); li.append(link);
+      return li;
+    });
+    $('all-sessions-list').replaceChildren(...items);
+    $('all-sessions-list').hidden = !items.length;
+    $('all-sessions-empty').hidden = !!items.length;
+    status();
+  } catch(err) { status(explain(err)); }
+  finally { button.disabled = false; }
+});
 $('create')?.addEventListener('submit', async e => {
   e.preventDefault();
   const button = e.currentTarget.querySelector('button');
@@ -212,25 +257,33 @@ $('unlock')?.addEventListener('submit', async e => {
     storage.set(`display:${room}`, grant);
     $('password').value = '';
     status();
+    show('display-loading');
     await refresh();
   } catch (err) { status(explain(err)); } finally { button.disabled = false; }
 });
 $('vote')?.addEventListener('submit', async e => {
   e.preventDefault();
+  if (sending || audienceUsed >= 3) return;
   const button = e.currentTarget.querySelector('button');
-  if (demo) { markAnswered(); return; }
+  const input = $('word');
+  const word = input.value.trim();
+  if (!word) { status(errors.WORD); return; }
+  const slot = audienceUsed + 1;
+  if (demo) { renderAudience({used:slot}); input.value = ''; return; }
   button.disabled = true;
+  sending = true;
   status('שולח…');
-  audienceVoter ||= storage.get(`voter:${room}`) || randomHex(12);
-  storage.set(`voter:${room}`, audienceVoter);
   try {
-    await request('vote', { room, voter: audienceVoter, word: $('word').value });
-    storage.set(`answered:${room}`, '1');
-    markAnswered();
+    const data = await request('vote', { room, voter: voterId(), word, slot });
+    renderAudience({...data, used: Number.isInteger(data.used) ? data.used : slot});
+    input.value = '';
   } catch (err) {
-    status(explain(err));
-    if (['ROOM', 'FULL', 'CLOSED', 'ALREADY'].includes(err?.message)) $('vote').hidden = true;
-  } finally { button.disabled = false; }
+    if (['ALREADY', 'SLOT', 'PARTICIPANT_LIMIT'].includes(err?.message)) await join();
+    else {
+      status(explain(err));
+      if (['ROOM', 'FULL', 'CLOSED'].includes(err?.message)) $('vote').hidden = true;
+    }
+  } finally { button.disabled = false; sending = false; }
 });
 $('retry-join')?.addEventListener('click', join);
 $('copy-link')?.addEventListener('click', async () => {
@@ -239,19 +292,46 @@ $('copy-link')?.addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(input.value); status('הקישור הועתק'); }
   catch { input.focus(); input.select(); status('אפשר להעתיק את הקישור מהשדה.'); }
 });
+$('export-words')?.addEventListener('click', async () => {
+  if (!grant || demo) return;
+  const button = $('export-words');
+  button.disabled = true;
+  try {
+    const data = await request('read', { room, grant });
+    if (!data.words.length) { status('אין מילים לייצוא בסבב הזה.'); return; }
+    const blob = new Blob([wordsCsv(data.words)], {type:'text/csv;charset=utf-8'});
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = 'word-cloud-words.csv';
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 30000);
+    status('קובץ המילים מוכן להורדה.');
+  } catch(err) { status(explain(err)); }
+  finally { button.disabled = words.length === 0; }
+});
 $('close-room')?.addEventListener('click', () => {
   if (grant && confirm('לסגור את הסבב? לא יהיה אפשר לשלוח תשובות נוספות.')) void change('close', {}, 'הסבב נסגר. הענן נשאר בתצוגה.');
 });
-if ($('cloud')) new ResizeObserver(render).observe($('cloud'));
+if ($('cloud')) {
+  let lastWidth;
+  new ResizeObserver(([box]) => {
+    if (box.contentRect.width === lastWidth) return;
+    lastWidth = box.contentRect.width;
+    render();
+  }).observe($('cloud').parentElement);
+  window.addEventListener('resize', render);
+}
 window.addEventListener('hashchange', () => location.reload());
 if (window.top === window) {
   if ($('audience')) {
     show('audience');
     if (demo) {
       $('question-audience').textContent = SAMPLE.prompt;
-      $('word-hint').textContent = 'סבב לדוגמה. המילה לא תישמר.';
-      $('thanks').textContent = '✓ כך נראה אישור השליחה';
-      $('vote').hidden = false;
+      $('word-hint').textContent = 'סבב לדוגמה. אפשר לנסות לשלוח עד 3 מילים. הן לא יישמרו.';
+      renderAudience({used:0});
     } else if (validRoom) void join();
     else { $('question-audience').textContent = 'קישור לא תקין'; status(errors.ROOM); }
   } else if ($('stage')) {
@@ -261,13 +341,18 @@ if (window.top === window) {
       $('stage-hint').textContent = 'סבב לדוגמה. התשובות כאן לא נשמרות.';
       update(SAMPLE);
     } else if (validRoom) {
-      show('gate');
       grant = storage.get(`display:${room}`);
-      if (grant) void refresh();
+      if (grant) { show('display-loading'); void refresh(); }
+      else show('gate');
     } else { show('gate'); $('unlock').hidden = true; status(errors.ROOM); }
   } else {
     show('home');
     showRounds();
+    if (new URLSearchParams(location.search).get('manage') === '1') {
+      const panel = $('manage-sessions');
+      panel.open = true;
+      requestAnimationFrame(() => { panel.scrollIntoView({block:'start'}); panel.querySelector('summary').focus({preventScroll:true}); });
+    }
     window.addEventListener('pageshow', showRounds);
     if (!enabled()) { $('create').querySelector('button').disabled = true; $('home-config').hidden = false; }
   }

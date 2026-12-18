@@ -1,6 +1,8 @@
 const PALETTE = ['#E9FC8F', '#F7C1E2', '#CCB5FA', '#A4ECE3', '#FFDBAD', '#FFEEEE'];
 // The same word and measured dimensions produce the same placement. No rotations or canvas shaping.
 export function paintCloud(container, list, words) {
+  const card = container.parentElement;
+  card.classList.remove('dense-cloud');
   const {clientWidth: width, clientHeight: height} = container;
   if (!width || !height) return;
   const entries = words.slice(0, 24);
@@ -47,12 +49,22 @@ export function paintCloud(container, list, words) {
         node.style.fontSize = `${Math.max(13, Math.floor(size * .8))}px`;
       }
     }
-    if (!fitted) node.remove();
+    if (!fitted) node.style.visibility = 'hidden';
     const li = document.createElement('li');
     const term = document.createElement('bdi');
     term.textContent = word;
     li.append(term, `: ${count}`);
     list.append(li);
   }
-  return occupied.length;
+  if (occupied.length === entries.length) return occupied.length;
+  // Dense/long responses need more room than the spiral permits. Let the card grow,
+  // keep every selected term, and wrap even an unusually long unbroken token.
+  card.classList.add('dense-cloud');
+  for (const [i, node] of elements.entries()) {
+    node.style.left = '';
+    node.style.top = '';
+    node.style.visibility = 'visible';
+    node.style.fontSize = `${Math.round(14 + (width < 310 ? 7 : width < 460 ? 11 : 20) * Math.sqrt(entries[i].count / max))}px`;
+  }
+  return entries.length;
 }

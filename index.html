@@ -10,9 +10,9 @@
   <meta property="og:description" content="שאלה אחת. המילים של כולם.">
   <meta property="og:image" content="https://urlcallapp.github.io/word-cloud/preview.png">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./style.css?v=20261218-3">
   <title>ענן מילים | Word Cloud</title>
-  <script type="module" src="./app.js?v=20261218-2"></script>
+  <script type="module" src="./app.js?v=20261218-3"></script>
 </head>
 <body>
 <header class="top">
@@ -26,7 +26,7 @@
   <section id="home" class="card narrow" hidden>
     <p class="eyebrow">פותחים סבב</p>
     <h1>שאלה אחת.<br>המילים של כולם.</h1>
-    <p class="lede">שתפו קישור. כל אחד שולח מילה מהטלפון והענן מתעדכן בזמן אמת.</p>
+    <p class="lede">שתפו קישור. שולחים עד שלוש מילים מהטלפון והענן מתעדכן בזמן אמת.</p>
     <form id="create">
       <label for="prompt">מה תרצו לשאול?</label>
       <input id="prompt" dir="auto" placeholder="למשל: מה נותן לכם אנרגיה?" required maxlength="80">
@@ -38,6 +38,17 @@
     </form>
     <p class="notice" id="home-config" hidden>החיבור ל־Google Apps Script עדיין לא הוגדר.</p>
     <a class="secondary-link" href="./display.html?demo=1">לצפייה בענן לדוגמה</a>
+    <details id="manage-sessions" class="recent manage-sessions">
+      <summary>כל הסבבים</summary>
+      <p class="hint">סבבים שלא פג תוקפם, מכל המכשירים.</p>
+      <form id="list-sessions">
+        <label for="list-key">מפתח מנחה</label>
+        <input id="list-key" type="password" dir="ltr" autocomplete="off" autocapitalize="off" spellcheck="false" required minlength="48" maxlength="48">
+        <button class="secondary" type="submit">הצגת כל הסבבים</button>
+      </form>
+      <p id="all-sessions-empty" class="hint" hidden>אין כרגע סבבים להצגה.</p>
+      <ul id="all-sessions-list" aria-label="כל הסבבים" hidden></ul>
+    </details>
     <section id="recent" class="recent" hidden>
       <h2>סבבים במכשיר הזה</h2>
       <ul id="recent-list"></ul>

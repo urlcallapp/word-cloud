@@ -1,6 +1,6 @@
 # ענן מילים | Word Cloud
 
-A live word cloud for small groups. A host opens a round, shares the session’s QR or entry link, and projects a password-protected cloud. Participants submit one short response from their phones without a Google login. Each session has separate results and entry links; hosts who know a session’s display password can remove a word after confirmation. The app accepts Hebrew and English and needs no frontend build or paid API. QR generation is offline using the vendored MIT `qrcode-generator` 2.0.4 (see `vendor/LICENSE.txt`); nothing is loaded from a CDN.
+A live word cloud for small groups. A host opens a round, shares the session’s QR or entry link, and projects a password-protected cloud. Participants submit up to three short responses from their phones without a Google login. Each session has separate results and entry links; hosts who know a session’s display password can export current word counts as CSV and remove a word after confirmation. The app accepts Hebrew and English and needs no frontend build or paid API. QR generation is offline using the vendored MIT `qrcode-generator` 2.0.4 (see `vendor/LICENSE.txt`); nothing is loaded from a CDN.
 
 ## Preview and tests
 

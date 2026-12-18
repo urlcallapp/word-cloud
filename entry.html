@@ -11,9 +11,9 @@
   <meta property="og:description" content="שאלה אחת. המילים של כולם.">
   <meta property="og:image" content="https://urlcallapp.github.io/word-cloud/preview.png">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./style.css?v=20261218-3">
   <title>השתתפות | ענן מילים</title>
-  <script type="module" src="./app.js?v=20261218-2"></script>
+  <script type="module" src="./app.js?v=20261218-3"></script>
 </head>
 <body>
 <header class="top">
@@ -28,12 +28,12 @@
     <p class="eyebrow">משתתפים בענן</p>
     <h1 id="question-audience" dir="auto">טוען את השאלה…</h1>
     <form id="vote" hidden>
-      <label for="word">המילה שלכם</label>
+      <label for="word" id="word-label">המילה הראשונה שלכם</label>
       <input id="word" dir="auto" maxlength="28" placeholder="למשל: מוזיקה" required aria-describedby="word-hint" autocomplete="off" enterkeyhint="send">
-      <p class="hint" id="word-hint">עד 28 תווים. התשובה תופיע בענן. אל תכללו פרטים אישיים.</p>
+      <p class="hint" id="word-hint">אפשר לשלוח עד 3 מילים, אחת בכל פעם, עד 28 תווים לכל תשובה. אל תכללו פרטים אישיים.</p>
       <button class="primary" type="submit">שליחה לענן</button>
     </form>
-    <p id="thanks" class="confirmation" hidden>✓ &nbsp; המילה שלכם בענן</p>
+    <p id="thanks" class="confirmation" role="status" hidden></p>
     <button id="retry-join" class="secondary" type="button" hidden>ניסיון חוזר</button>
   </section>
   <p id="status" class="notice status" role="status" aria-live="polite" hidden></p>

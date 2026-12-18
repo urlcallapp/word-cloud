@@ -11,9 +11,9 @@
   <meta property="og:description" content="שאלה אחת. המילים של כולם.">
   <meta property="og:image" content="https://urlcallapp.github.io/word-cloud/preview.png">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./style.css?v=20261218-3">
   <title>תצוגה | ענן מילים</title>
-  <script type="module" src="./app.js?v=20261218-2"></script>
+  <script type="module" src="./app.js?v=20261218-3"></script>
 </head>
 <body>
 <header class="top">
@@ -33,6 +33,10 @@
       <input id="password" type="password" autocomplete="current-password" required minlength="6" maxlength="64">
       <button class="primary" type="submit">פתיחת התצוגה</button>
     </form>
+  </section>
+  <section id="display-loading" class="card narrow" hidden aria-live="polite" aria-busy="true">
+    <p class="eyebrow">מסך תצוגה</p>
+    <h1>פותח את הענן…</h1>
   </section>
   <section id="stage" hidden>
     <div class="stage-title">
@@ -64,7 +68,12 @@
     <div class="link-row" id="display-row" hidden>
       <label for="display-link">קישור למסך המוגן (ללא הסיסמה)</label><input id="display-link" readonly dir="ltr" spellcheck="false">
     </div>
-    <details id="moderate" hidden><summary>ניהול מילים</summary><ul id="moderate-words" class="moderate-words"></ul></details>
+    <details id="moderate" hidden>
+      <summary>ניהול מילים</summary>
+      <button type="button" id="export-words" class="secondary export-words" disabled>ייצוא מילים (CSV)</button>
+      <a class="secondary-link manage-link" href="./?manage=1">לכל הסבבים</a>
+      <ul id="moderate-words" class="moderate-words"></ul>
+    </details>
     <p class="hint" id="cloud-limit" hidden></p>
     <p class="hint" id="stage-hint">שתפו את קישור ההשתתפות או את קוד ה־QR.</p>
     <a class="secondary-link" href="./">לסבבים</a>

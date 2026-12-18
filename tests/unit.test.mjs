@@ -180,3 +180,52 @@ test('correlates the real Google response after a WebKit WindowProxy identity ch
     delete globalThis.document;
   }
 });
+
+test('permits three sequential words per tab per session and counts each separately', () => {
+  const env=setup(); const {grant}=env.call('create',args);
+  const submit=(slot,word)=>env.call('vote',{room:join,voter,word,slot});
+  assert.equal(env.call('join',{room:join,voter}).used,0);
+  assert.equal(submit(2,'coffee').code,'SLOT');
+  assert.equal(submit(1,'מוזיקה').used,1);
+  assert.equal(submit(1,'מוזיקה').used,1); // Same-slot retry is idempotent.
+  assert.equal(submit(1,'tea').code,'ALREADY');
+  assert.equal(submit(2,'coffee').used,2);
+  assert.equal(submit(3,'Coffee').used,3);
+  assert.equal(submit(4,'extra').code,'PARTICIPANT_LIMIT');
+  assert.equal(env.call('join',{room:join,voter}).used,3);
+  assert.equal(env.call('join',{room:join,voter:hexId(99)}).used,0);
+  assert.deepEqual(env.call('read',{room,grant}).words,[{word:'coffee',count:2},{word:'מוזיקה',count:1}]);
+  assert.equal(env.writes(),4);
+});
+
+test('pre-update responses occupy slot one and moderated words still use an allowance', () => {
+  const env=setup(); const {grant}=env.call('create',args);
+  assert.equal(vote(env,'old word').used,1); // A cached client doesn't include a slot number.
+  env.call('remove',{room,word:'old word',grant});
+  assert.equal(env.call('join',{room:join,voter}).used,1);
+  assert.equal(env.call('vote',{room:join,slot:2,voter,word:'new words'}).used,2);
+  assert.equal(env.call('vote',{room:join,slot:3,voter,word:'a'.repeat(29)}).code,'WORD');
+  assert.equal(env.call('vote',{room:join,slot:3,voter,word:'a'.repeat(28)}).used,3);
+  assert.equal(env.call('vote',{room:join,slot:4,voter,word:'extra'}).code,'PARTICIPANT_LIMIT');
+});
+
+test('only the host key lists all unexpired session links; it returns no audience IDs or grants', () => {
+  const env=setup(); assert.equal(env.call('sessions',{key}).sessions.length,0);
+  assert.equal(env.call('sessions',{}).code,'HOST');
+  assert.equal(env.call('sessions',{key:'f'.repeat(48)}).code,'HOST');
+  const {grant}=env.call('create',args);
+  const next={...args,room:hexId(10),join:hexId(11),prompt:'Second device session'};
+  env.call('create',next);
+  env.call('close',{room,grant});
+  const result=env.call('sessions',{key});
+  assert.deepEqual(result.sessions.map(r=>[r.id,r.prompt,r.closed]),[[next.room,next.prompt,false],[room,prompt,true]]);
+  assert.deepEqual(Object.keys(result.sessions[0]).sort(),['closed','expires','id','prompt']);
+  env.fastForward(24*3600000);
+  assert.deepEqual(env.call('sessions',{key}).sessions,[]);
+});
+
+test('CSV export preserves Hebrew counts and escapes commas, quotes and formulas', async () => {
+  const {wordsCsv}=await import('../export.js');
+  assert.equal(wordsCsv([{word:'קפה',count:2},{word:'a,b"c',count:3},{word:'=1+1',count:1}]),
+    '\uFEFF"מילה","מספר הופעות"\r\n"קפה","2"\r\n"a,b""c","3"\r\n"\'=1+1","1"\r\n');
+});
