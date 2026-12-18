@@ -11,9 +11,9 @@
   <meta property="og:description" content="שאלה אחת. המילים של כולם.">
   <meta property="og:image" content="https://urlcallapp.github.io/word-cloud/preview.png">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=20261218-4">
+  <link rel="stylesheet" href="./style.css?v=20261218-5">
   <title>תצוגה | ענן מילים</title>
-  <script type="module" src="./app.js?v=20261218-4"></script>
+  <script type="module" src="./app.js?v=20261218-5"></script>
 </head>
 <body>
 <header class="top">
@@ -37,6 +37,10 @@
   <section id="display-loading" class="card narrow" hidden aria-live="polite" aria-busy="true">
     <p class="eyebrow">מסך תצוגה</p>
     <h1>פותח את הענן…</h1>
+  </section>
+  <section id="unavailable" class="card narrow" hidden>
+    <h1>הסבב לא זמין</h1>
+    <a class="secondary-link" href="./?manage=1">לכל הסבבים</a>
   </section>
   <section id="stage" hidden aria-label="מסך ענן מילים">
     <div class="stage-title">
@@ -86,12 +90,23 @@
       <div class="manager-foot">
         <a class="secondary-link" href="./?manage=1">לכל הסבבים</a>
         <button type="button" id="close-room" class="secondary" hidden>סגירת הסבב</button>
+        <button type="button" id="delete-room" class="danger">מחיקת הסבב</button>
       </div>
       <button type="button" id="logout-management" class="secondary logout-manager">יציאה מניהול</button>
       </div>
       <p id="management-status" class="notice" role="status" hidden></p>
     </dialog>
   </section>
+  <dialog id="delete-confirm" aria-labelledby="delete-title" aria-describedby="delete-description">
+    <h2 id="delete-title">למחוק את הסבב?</h2>
+    <p id="delete-target" dir="auto"></p>
+    <p id="delete-description">הסבב וכל המילים שלו יימחקו מהאפליקציה. קישורי ההשתתפות והתצוגה יפסיקו לעבוד. אין דרך לשחזר את הסבב באפליקציה.</p>
+    <div class="manager-foot">
+      <button type="button" id="cancel-delete" class="secondary" autofocus>ביטול</button>
+      <button type="button" id="confirm-delete" class="danger">מחיקת הסבב</button>
+    </div>
+    <p id="delete-error" class="notice" role="status" hidden></p>
+  </dialog>
   <p id="status" class="notice status" role="status" aria-live="polite" hidden></p>
   <footer><span>ענן מילים</span><span>קלט בעברית ובאנגלית</span></footer>
 </main>

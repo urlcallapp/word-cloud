@@ -25,7 +25,7 @@ function cloudRequest(op, args) {
   try {
     if (!args || typeof args !== 'object' || Array.isArray(args)) return fail_('INVALID');
     const globalOp = ['sessions','manageUnlock','manageCheck'].includes(op);
-    if (!['join','read','vote','create','unlock','close','remove','export','sessions','manageUnlock','manageCheck'].includes(op) ||
+    if (!['join','read','vote','create','unlock','close','remove','deleteSession','export','sessions','manageUnlock','manageCheck'].includes(op) ||
         (!globalOp && (typeof args.room !== 'string' || !ID.test(args.room)))) return fail_('INVALID');
     const publicOp = op === 'join' || op === 'vote';
     const props = PropertiesService.getScriptProperties();
@@ -34,7 +34,7 @@ function cloudRequest(op, args) {
     if (op === 'manageUnlock') {
       return sameSecret_(args.key,key) ? {ok:true,manager:managerGrant_(key)} : fail_('HOST');
     }
-    if (['sessions','manageCheck','close','remove','export'].includes(op) && !managerAllowed_(args.manager,key)) return fail_('MANAGER_AUTH');
+    if (['sessions','manageCheck','close','remove','deleteSession','export'].includes(op) && !managerAllowed_(args.manager,key)) return fail_('MANAGER_AUTH');
     if (op === 'manageCheck') return {ok:true};
     if (op === 'sessions') return {ok:true,sessions:listSessions_(rooms_(props),Date.now())};
     if (op === 'create') {
@@ -54,7 +54,8 @@ function cloudRequest(op, args) {
     if (op === 'join' || op === 'read' || op === 'export') {
       const sheet = id;
       if (!sheet) return fail_('SETUP');
-      const found = locate_(sheet, args.room, Date.now(), publicOp);
+      const found = op === 'read' ? displayRoom_(sheet, args.room) : locate_(sheet, args.room, Date.now(), publicOp);
+      if (found.busy) return fail_('BUSY');
       if (!found.index) return fail_('ROOM');
       if (op !== 'join' && !allowed_(args, found.room, key)) return fail_('AUTH');
       const data = publicRoom_(found.room, op !== 'join');
@@ -67,7 +68,7 @@ function cloudRequest(op, args) {
       const now = Date.now();
       const sheet = op === 'create' ? (rooms_(props) || makeSheet_(props)) : id;
       if (!sheet) return fail_('SETUP');
-      const found = locate_(sheet, args.room, now, publicOp);
+      const found = locate_(sheet, args.room, now, publicOp, op === 'deleteSession');
       if (op === 'create') {
         const pass = sign_('password:' + args.room + ':' + cleanPassword_(args.password), key);
         if (found.index) {
@@ -79,6 +80,15 @@ function cloudRequest(op, args) {
         const room = { prompt: cleanPrompt_(args.prompt), pass, join: args.join, closes: now + 3600000 * LIMIT.hours, closed: false, entries: [], removed: [] };
         write_(sheet, found.free, args.room, room);
         return {ok: true, grant: grant_(args.room, room, key), manager: managerGrant_(key)};
+      }
+      if (op === 'deleteSession') {
+        // Clear both cells under the same lock as writes, so a concurrent vote cannot restore the room.
+        // A retry after success is safe. Google Sheets version history is outside the app's control.
+        if (found.index) {
+          CacheService.getScriptCache().remove(displayCacheKey_(sheet, found.id));
+          writeCells_(sheet, 'Rooms!A' + found.index + ':B' + found.index, [['', '']]);
+        }
+        return {ok:true};
       }
       if (!found.index) return fail_('ROOM');
       const room = found.room;
@@ -192,14 +202,40 @@ function listSessions_(sheet, now) {
   return result.sort((a,b) => Number(a.closed) - Number(b.closed) || b.expires - a.expires);
 }
 
-function locate_(sheet, id, now, audience) {
+function displayCacheKey_(sheet, id) { return `display-v1:${sheet}:${id}`; }
+function displayRoom_(sheet, id) {
+  const cache = CacheService.getScriptCache();
+  const cacheKey = displayCacheKey_(sheet, id);
+  const cached = () => {
+    const raw = cache.get(cacheKey);
+    if (raw) {
+      const room = JSON.parse(raw);
+      if (room.closes > Date.now()) return {index:1,room};
+    }
+    return null;
+  };
+  const hit = cached();
+  if (hit) return hit;
+  // A cache miss is serialized with mutations so it can't reinstall data after a deletion.
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(2500)) return {busy:true};
+  try {
+    const shared = cached();
+    if (shared) return shared;
+    const found = locate_(sheet, id, Date.now(), false);
+    if (found.index) cache.put(cacheKey, JSON.stringify(found.room), 30);
+    return found;
+  } finally { lock.releaseLock(); }
+}
+
+function locate_(sheet, id, now, audience, includeExpired = false) {
   const slots = roomRows_(sheet);
   let firstFree = 0;
   for (let i = 0; i < slots.length; i++) {
     const [key, payload] = slots[i];
     if (!key && !payload) { if (!firstFree) firstFree = i + 2; continue; }
     const room = JSON.parse(payload);
-    if (room.closes <= now) { if (!firstFree) firstFree = i + 2; continue; }
+    if (room.closes <= now && !(includeExpired && key === 'r_' + id)) { if (!firstFree) firstFree = i + 2; continue; }
     if (audience ? room.join === id : key === 'r_' + id) return { index: i + 2, room, free: firstFree, id: key.slice(2) };
   }
   return { index: 0, free: firstFree || (slots.length < LIMIT.rooms ? slots.length + 2 : 0) };
@@ -207,7 +243,11 @@ function locate_(sheet, id, now, audience) {
 
 function write_(sheet, row, id, room) {
   // Fixed prefix and JSON object ensure neither cell can begin with a Sheets formula.
-  writeCells_(sheet, 'Rooms!A' + row + ':B' + row, [['r_' + id, JSON.stringify(room)]]);
+  const cache = CacheService.getScriptCache(), cacheKey = displayCacheKey_(sheet, id);
+  cache.remove(cacheKey);
+  const data = JSON.stringify(room);
+  writeCells_(sheet, 'Rooms!A' + row + ':B' + row, [['r_' + id, data]]);
+  try { cache.put(cacheKey, data, 30); } catch (_) { /* Sheet is authoritative; next display can rebuild the cache. */ }
 }
 
 function publicRoom_(room, showWords) {

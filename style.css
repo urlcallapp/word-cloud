@@ -38,3 +38,7 @@ input[dir=auto]:placeholder-shown{direction:rtl}
 @media(max-height:480px){#stage{gap:5px} #stage .stage-title h1{font-size:clamp(1rem,4.5vw,2.5rem)} #stage .qr-card img{width:min(100%,83px)} #stage .stage-controls button{min-height:30px} #stage .cloud-card{grid-template-rows:auto minmax(0,1fr) 13px}}
 @media(prefers-reduced-motion:reduce){#stage .cloud-word{animation:none;will-change:auto}}
 .logout-manager{margin-top:12px}#management-gate{margin-top:14px}
+
+#delete-confirm{inline-size:min(calc(100% - 24px),440px);margin:auto;border:1px solid #e9e4e0;border-radius:18px;padding:20px;background:#fffcf5;color:var(--ink);box-shadow:0 18px 55px #201f3b38;overflow:auto;max-block-size:calc(100dvh - 24px)}
+#delete-confirm::backdrop{background:#201f3bb5}#delete-confirm h2{margin:0}#delete-target{font-weight:700;overflow-wrap:anywhere}#delete-confirm .manager-foot{justify-content:flex-end}#delete-error{margin:10px 0 0}
+#all-sessions-list li{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding-block:4px}#all-sessions-list a{flex:1;min-inline-size:0;overflow-wrap:anywhere}#all-sessions-list button{font-size:.82rem;flex:none}

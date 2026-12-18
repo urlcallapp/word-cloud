@@ -10,9 +10,9 @@
   <meta property="og:description" content="שאלה אחת. המילים של כולם.">
   <meta property="og:image" content="https://urlcallapp.github.io/word-cloud/preview.png">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=20261218-4">
+  <link rel="stylesheet" href="./style.css?v=20261218-5">
   <title>ענן מילים | Word Cloud</title>
-  <script type="module" src="./app.js?v=20261218-4"></script>
+  <script type="module" src="./app.js?v=20261218-5"></script>
 </head>
 <body>
 <header class="top">
@@ -54,6 +54,16 @@
       <ul id="recent-list"></ul>
     </section>
   </section>
+  <dialog id="delete-confirm" aria-labelledby="delete-title" aria-describedby="delete-description">
+    <h2 id="delete-title">למחוק את הסבב?</h2>
+    <p id="delete-target" dir="auto"></p>
+    <p id="delete-description">הסבב וכל המילים שלו יימחקו מהאפליקציה. קישורי ההשתתפות והתצוגה יפסיקו לעבוד. אין דרך לשחזר את הסבב באפליקציה.</p>
+    <div class="manager-foot">
+      <button type="button" id="cancel-delete" class="secondary" autofocus>ביטול</button>
+      <button type="button" id="confirm-delete" class="danger">מחיקת הסבב</button>
+    </div>
+    <p id="delete-error" class="notice" role="status" hidden></p>
+  </dialog>
   <p id="status" class="notice status" role="status" aria-live="polite" hidden></p>
   <footer><span>ענן מילים</span><span>קלט בעברית ובאנגלית</span></footer>
 </main>

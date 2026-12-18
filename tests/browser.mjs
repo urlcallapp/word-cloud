@@ -207,6 +207,25 @@ try {
   await value(stage,"setTimeout(()=>document.querySelector('#close-room').click(),0)");
   await until(stage,"document.querySelector('#cloud-state').textContent === 'הסבב נסגר'");
   assert.equal(env.call('read',{room:first.room,grant}).closed,true);
+  // Delete a closed session via its host-only management panel, cancel before committing.
+  await value(stage,"document.querySelector('#delete-room').click()");
+  await until(stage,"document.querySelector('#delete-confirm').open && document.activeElement.id==='cancel-delete'");
+  await capture(stage,'word-cloud-delete-confirm.png');
+  await value(stage,"document.querySelector('#cancel-delete').click()");
+  assert.equal(env.call('read',{room:first.room,grant}).total,1);
+  await value(stage,"document.querySelector('#delete-room').click(); document.querySelector('#confirm-delete').click()");
+  await until(stage,"!document.querySelector('#unavailable').hidden && document.querySelector('#status').textContent.includes('נמחקו')");
+  await until(viewer,"!document.querySelector('#unavailable').hidden && document.querySelector('#cloud').children.length===0");
+  await audience.call('Page.navigate',{url:first.entry});
+  await until(audience,"document.querySelector('#vote')?.hidden && document.querySelector('#status').textContent.includes('הקישור לא פעיל')");
+  assert.equal(env.call('read',{room:second.room,grant:grant2}).total,1);
+  await manager.call('Page.navigate',{url:`${app}?manage=1`});
+  await until(manager,"document.querySelector('#all-sessions-list:not([hidden])') && document.querySelector('#all-sessions-list').children.length===1");
+  assert.equal(await value(manager,`document.querySelector('#all-sessions-list a').hash`),'#'+second.room);
+  await capture(manager,'word-cloud-delete-list.png');
+  await value(manager,"document.querySelector('#all-sessions-list button').click(); document.querySelector('#confirm-delete').click()");
+  await until(manager,"!document.querySelector('#all-sessions-empty').hidden && !document.querySelector('#delete-confirm').open");
+  assert.equal(env.call('read',{room:second.room,grant:grant2}).code,'ROOM');
   const demo=await page(1440,920);
   await demo.call('Page.navigate',{url:`${app}display.html?demo=1`});
   assert.equal(await until(demo,"document.querySelectorAll('.cloud-word').length"),13);
@@ -252,7 +271,7 @@ try {
   await demo.call('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
   assert.equal(await value(demo,"getComputedStyle(document.querySelector('.cloud-word')).animationName"),'none');
   assert.deepEqual([...stage.errors,...audience.errors,...viewer.errors,...demo.errors,...manager.errors,...dense.errors],[]);
-  console.log('PASS: nested mock Google bridge, two QR/entry routes and session switch, signed-out gate, wrong/correct password, three mobile submissions, reload persistence and session reset, live updates, deletion cancel/confirm and cross-viewer removal, close, global host-only session list, no password flash on authenticated navigation, protected CSV export, and desktop/mobile RTL/LTR and dense-fit layout.' + (process.env.QR_DECODE_MODULES ? ' Both QR codes decoded from viewport pixels to the exact session entry URLs.' : ''));
+  console.log('PASS: nested mock Google bridge, two QR/entry routes and session switch, signed-out gate, wrong/correct password, three mobile submissions, reload persistence and session reset, live updates, deletion cancel/confirm and cross-viewer removal, close, complete session deletion and invalidated links, global host-only session list, no password flash on authenticated navigation, protected CSV export, and desktop/mobile RTL/LTR and dense-fit layout.' + (process.env.QR_DECODE_MODULES ? ' Both QR codes decoded from viewport pixels to the exact session entry URLs.' : ''));
 } finally {
   for(const tab of tabList)tab.close();
   child.kill();

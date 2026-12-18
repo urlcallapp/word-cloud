@@ -246,3 +246,54 @@ test('management key unlocks a short-lived grant; a display password alone canno
   assert.equal(env.call('manageCheck',{manager:created.manager}).code,'MANAGER_AUTH');
   assert.equal(env.call('read',{room,grant:display.grant}).ok,true);
 });
+
+
+test('host-only session deletion clears the row and all responses, invalidates both links and leaves neighbors alone', () => {
+  const env = setup();
+  const {grant} = env.call('create', args);
+  const neighbor = {...args, room:hexId(33), join:hexId(34), prompt:'Neighbor'};
+  const otherGrant = env.call('create', neighbor).grant;
+  assert.equal(vote(env,'erasable').ok,true);
+  assert.equal(vote(env,'untouched',voter,neighbor.join).ok,true);
+  const stale = host(env);
+  env.fastForward(3600001);
+  for (const payload of [{room,grant},{room,manager:key},{room,manager:stale}]) {
+    assert.equal(code(env,'deleteSession',payload),'MANAGER_AUTH');
+  }
+  assert.equal(env.call('read',{room,grant}).total,1);
+  const manager = host(env);
+  env.setLock(false);
+  assert.equal(code(env,'deleteSession',{room,manager}),'BUSY');
+  env.setLock(true);
+  assert.deepEqual(env.call('deleteSession',{room,manager}),{ok:true});
+  const clearedWriteCount = env.writes();
+  assert.deepEqual(env.call('deleteSession',{room,manager}),{ok:true});
+  assert.equal(env.writes(),clearedWriteCount);
+  assert.deepEqual(env.rows[1],['','']);
+  assert.equal(JSON.stringify(env.rows).includes('erasable'),false);
+  assert.deepEqual(env.call('sessions',{manager}).sessions.map(x=>x.id),[neighbor.room]);
+  for(const [op,payload] of [['read',{room,grant}],['unlock',{room,password}],['export',{room,grant,manager}],['join',{room:join}]]) {
+    assert.equal(code(env,op,payload),'ROOM');
+  }
+  assert.equal(vote(env,'afterwards').code,'ROOM');
+  assert.deepEqual(env.call('read',{room:neighbor.room,grant:otherGrant}).words,[{word:'untouched',count:1}]);
+  assert.equal(env.call('create',{...args,room:hexId(35),join:hexId(36)}).ok,true);
+  assert.equal(env.rows[1][0],'r_'+hexId(35));
+});
+
+
+test('display polls share the cache and observe writes and deletions without waiting for the cache TTL', () => {
+  const env = setup();
+  const {grant} = env.call('create', args);
+  env.fastForward(31000);
+  const before = env.reads();
+  for (let i = 0; i < 20; i++) assert.equal(env.call('read',{room,grant}).total,0);
+  assert.equal(env.reads(),before+1);
+  assert.equal(code(env,'read',{room,grant:'f'.repeat(64)}),'AUTH');
+  assert.equal(vote(env,'fresh').used,1);
+  const updated = env.reads();
+  assert.equal(env.call('read',{room,grant}).total,1);
+  assert.equal(env.reads(),updated);
+  assert.equal(env.call('deleteSession',{room,manager:host(env)}).ok,true);
+  assert.equal(code(env,'read',{room,grant}),'ROOM');
+});

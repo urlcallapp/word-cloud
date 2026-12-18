@@ -29,9 +29,9 @@ const storage = {
   get(name) { try { return sessionStorage.getItem(`word-cloud:${name}`); } catch { return null; } },
   set(name, val) { try { sessionStorage.setItem(`word-cloud:${name}`, val); } catch { /* This tab still works. */ } }
 };
-let api, grant, manager = storage.get('manager'), managerReady = false, snapshot, words = [], paintKey = '', poll, statusKind, createAttempt, audienceVoter, audienceUsed = 0, sending = false, mutating = false, pollEpoch = 0;
+let api, grant, manager = storage.get('manager'), managerReady = false, snapshot, words = [], paintKey = '', poll, statusKind, createAttempt, audienceVoter, audienceUsed = 0, sending = false, mutating = false, pollEpoch = 0, readFailures = 0;
 function show(view) {
-  for (const id of ['home', 'audience', 'gate', 'display-loading', 'stage']) { if ($(id)) $(id).hidden = id !== view; }
+  for (const id of ['home', 'audience', 'gate', 'display-loading', 'unavailable', 'stage']) { if ($(id)) $(id).hidden = id !== view; }
   document.body.classList.toggle('presentation-mode', view === 'stage');
 }
 function status(message, kind = '') {
@@ -111,6 +111,10 @@ function rememberRound(id, title) {
     localStorage.setItem('word-cloud:rounds', JSON.stringify(items.slice(0,16)));
   } catch { /* Direct session links still work. */ }
 }
+function forgetRound(id) {
+  try { localStorage.setItem('word-cloud:rounds', JSON.stringify(savedRounds().filter(x => x.id !== id))); } catch { /* No local list to update. */ }
+  storage.set(`display:${id}`, '');
+}
 function showRounds() {
   const rounds = savedRounds();
   $('recent').hidden = rounds.length === 0;
@@ -181,6 +185,7 @@ async function refresh() {
   try {
     const data = await request('read', { room, grant });
     if (epoch !== pollEpoch) return;
+    readFailures = 0;
     show('stage');
     $('display-link').value = location.href;
     $('display-row').hidden = false;
@@ -190,14 +195,34 @@ async function refresh() {
   } catch (err) {
     if (epoch !== pollEpoch) return;
     if (err?.message === 'AUTH') { grant = ''; storage.set(`display:${room}`, ''); show('gate'); return status(); }
-    if (err?.message === 'ROOM') { show('gate'); $('unlock').hidden = true; }
+    if (err?.message === 'ROOM') return unavailable();
     status(snapshot && err?.message !== 'ROOM' ? 'הענן לא התעדכן. מנסה שוב.' : explain(err), 'poll');
-    if (!['ROOM', 'SETUP'].includes(err?.message)) scheduleRead();
+    if (err?.message !== 'SETUP') { readFailures++; scheduleRead(); }
   }
+}
+function unavailable() {
+  clearTimeout(poll);
+  if ($('management')?.open) $('management').close();
+  forgetRound(room);
+  grant = '';
+  snapshot = null;
+  words = [];
+  $('cloud').replaceChildren();
+  $('accessible-words').replaceChildren();
+  $('moderate-words').replaceChildren();
+  $('qr-image').removeAttribute('src');
+  $('entry-direct').href = './entry.html';
+  $('share-link').value = '';
+  $('display-link').value = '';
+  $('question-stage').textContent = '';
+  show('unavailable');
+  status(errors.ROOM);
 }
 function scheduleRead() {
   // Keep signed-in displays of a closed round in sync if the host moderates afterward.
-  poll = setTimeout(refresh, document.hidden || snapshot?.closed ? 14000 : 4000 + Math.random() * 1000);
+  const base = document.hidden ? 15000 : snapshot?.closed ? 4000 : 1850 + Math.random() * 300;
+  const backoff = readFailures > 0 ? Math.min(60000, 2000 * 2 ** Math.min(readFailures, 5)) : 0;
+  poll = setTimeout(refresh, Math.max(base, backoff));
 }
 async function change(op, extra, success) {
   if (!grant || !managerReady || mutating) return;
@@ -208,37 +233,127 @@ async function change(op, extra, success) {
   catch(err) { if(err?.message==='MANAGER_AUTH') lockManagement(); status(explain(err)); }
   finally { mutating = false; scheduleRead(); }
 }
+let listEpoch = 0, listing = false, deleteTarget, deleting = false;
+function renderSessions(sessions) {
+  // Reconcile this device's list only against a host-authenticated, current global result.
+  const ids = new Set(sessions.map(x => x.id));
+  for (const item of savedRounds()) if (!ids.has(item.id)) forgetRound(item.id);
+  showRounds();
+  const items = sessions.map(({id,prompt,closed}) => {
+    const li = document.createElement('li');
+    const link = document.createElement('a');
+    link.href = `./display.html#${id}`;
+    const title = document.createElement('bdi'); title.textContent = prompt;
+    const state = document.createElement('span'); state.className = 'session-state'; state.textContent = closed ? 'סגור' : 'פתוח';
+    const remove = document.createElement('button');
+    remove.type = 'button'; remove.className = 'danger'; remove.textContent = 'מחיקה';
+    remove.setAttribute('aria-label', `מחיקת הסבב: ${prompt}`);
+    remove.addEventListener('click', () => askDelete(id,prompt));
+    link.append(title,state); li.append(link,remove);
+    return li;
+  });
+  $('all-sessions-list').replaceChildren(...items);
+  $('all-sessions-list').hidden = !items.length;
+  $('all-sessions-empty').hidden = !!items.length;
+}
+function hideSessions() {
+  $('all-sessions-list').replaceChildren();
+  $('all-sessions-list').hidden = true;
+  $('all-sessions-empty').hidden = true;
+}
+async function loadSessions() {
+  if (!manager) return;
+  const epoch = ++listEpoch;
+  listing = true;
+  try {
+    const data = await request('sessions', {manager});
+    if (epoch === listEpoch) renderSessions(data.sessions);
+  } catch (err) {
+    if (epoch === listEpoch) {
+      hideSessions();
+      if(err?.message==='MANAGER_AUTH') saveManager('');
+      throw err;
+    }
+  } finally { if (epoch === listEpoch) listing = false; }
+}
 $('list-sessions')?.addEventListener('submit', async e => {
   e.preventDefault();
+  if (deleting || $('delete-confirm').open) return;
   const input = $('list-key');
   const key = input.value.trim().toLowerCase();
   const button = e.currentTarget.querySelector('button');
-  $('all-sessions-list').hidden = true;
-  $('all-sessions-empty').hidden = true;
-  $('all-sessions-list').replaceChildren();
-  if (!/^[a-f0-9]{48}$/.test(key)) { status(errors.HOST); return; }
+  ++listEpoch;
+  listing = true;
+  hideSessions();
   button.disabled = true;
   status('טוען את הסבבים…');
   try {
+    if (!/^[a-f0-9]{48}$/.test(key)) throw Error('HOST');
     const login = await request('manageUnlock', {key});
     saveManager(login.manager);
-    const data = await request('sessions', {manager});
     input.value = '';
-    const items = data.sessions.map(({id,prompt,closed}) => {
-      const li = document.createElement('li');
-      const link = document.createElement('a');
-      link.href = `./display.html#${id}`;
-      const title = document.createElement('bdi'); title.textContent = prompt;
-      const state = document.createElement('span'); state.className = 'session-state'; state.textContent = closed ? 'סגור' : 'פתוח';
-      link.append(title,state); li.append(link);
-      return li;
-    });
-    $('all-sessions-list').replaceChildren(...items);
-    $('all-sessions-list').hidden = !items.length;
-    $('all-sessions-empty').hidden = !!items.length;
+    await loadSessions();
     status();
-  } catch(err) { status(explain(err)); }
-  finally { button.disabled = false; }
+  } catch(err) { saveManager(''); status(explain(err)); }
+  finally { listing = false; button.disabled = false; }
+});
+function refreshSessionList() {
+  if (!$('manage-sessions')?.open || listing || deleting || $('delete-confirm').open || !manager) return;
+  void loadSessions().catch(err => status(explain(err)));
+}
+$('manage-sessions')?.addEventListener('toggle', refreshSessionList);
+if ($('manage-sessions')) window.addEventListener('focus', refreshSessionList);
+function askDelete(id,prompt) {
+  const modal = $('delete-confirm');
+  if (!manager || deleting || mutating || modal.open) return;
+  deleteTarget = id;
+  $('delete-target').textContent = prompt;
+  $('delete-error').hidden = true;
+  $('confirm-delete').disabled = false;
+  modal.showModal();
+}
+$('delete-room')?.addEventListener('click', () => {
+  if (snapshot && managerReady && !demo) askDelete(room,snapshot.prompt);
+});
+$('cancel-delete')?.addEventListener('click', () => { if (!deleting) $('delete-confirm').close(); });
+$('delete-confirm')?.addEventListener('cancel', event => { if (deleting) event.preventDefault(); });
+$('confirm-delete')?.addEventListener('click', async () => {
+  if (!deleteTarget || !manager || deleting || mutating) return;
+  const id = deleteTarget;
+  const inDisplay = Boolean($('stage'));
+  const confirmButton = $('confirm-delete'), cancelButton = $('cancel-delete');
+  deleting = mutating = confirmButton.disabled = cancelButton.disabled = true;
+  $('delete-error').hidden = true;
+  ++pollEpoch;
+  ++listEpoch;
+  listing = false;
+  clearTimeout(poll);
+  try {
+    await request('deleteSession', {room:id,manager});
+    forgetRound(id);
+    $('delete-confirm').close();
+    if (inDisplay) {
+      unavailable();
+      status('הסבב וכל המילים שלו נמחקו.');
+    } else {
+      // Remove the stale row even if a follow-up list request fails.
+      for (const a of $('all-sessions-list').querySelectorAll('a')) if (a.hash === '#' + id) a.closest('li').remove();
+      showRounds();
+      status('הסבב וכל המילים שלו נמחקו.');
+      try { await loadSessions(); } catch { /* Deletion succeeded; do not imply it needs repeating. */ }
+    }
+  } catch (err) {
+    if(err?.message==='MANAGER_AUTH') {
+      if(inDisplay) lockManagement();
+      else { saveManager(''); hideSessions(); }
+    }
+    $('delete-error').textContent = explain(err);
+    $('delete-error').hidden = false;
+  } finally {
+    deleting = mutating = cancelButton.disabled = false;
+    confirmButton.disabled = !manager;
+    if(inDisplay && grant) scheduleRead();
+  }
 });
 $('create')?.addEventListener('submit', async e => {
   e.preventDefault();
@@ -275,7 +390,7 @@ $('unlock')?.addEventListener('submit', async e => {
     status();
     show('display-loading');
     await refresh();
-  } catch (err) { status(explain(err)); } finally { button.disabled = false; }
+  } catch (err) { if(err?.message==='ROOM') unavailable(); else status(explain(err)); } finally { button.disabled = false; }
 });
 $('vote')?.addEventListener('submit', async e => {
   e.preventDefault();
@@ -344,7 +459,7 @@ $('management-gate')?.addEventListener('submit', async e => {
 });
 $('logout-management')?.addEventListener('click', () => { lockManagement(); status(); });
 $('close-management')?.addEventListener('click', () => $('management').close());
-$('management')?.addEventListener('close', () => { managerMode('gate'); status(); });
+$('management')?.addEventListener('close', () => { managerMode('gate'); if (!$('stage').hidden) status(); });
 $('export-words')?.addEventListener('click', async () => {
   if (!grant || !managerReady || demo) return;
   const button = $('export-words');
