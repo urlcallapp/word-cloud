@@ -8,3 +8,33 @@ input[dir=auto]:placeholder-shown{direction:rtl}
 .export-words{margin-block-start:12px}.export-words:disabled{cursor:default}
 .cloud-card.dense-cloud{height:auto;min-height:310px}.dense-cloud .cloud{position:relative;inset:auto;margin:12px;min-height:240px;padding:8px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,105px),1fr));align-items:center;align-content:center;gap:12px 8px;contain:none}.dense-cloud .cloud-word{position:static;display:block;transform:none;max-width:100%;overflow-wrap:anywhere;white-space:normal;text-align:center;padding:4px 2px}
 .manage-sessions{margin:20px 0 0;scroll-margin-block-start:16px}.manage-sessions ul{margin-top:12px}.manage-sessions ul a{display:flex;justify-content:space-between;align-items:center;gap:10px}.session-state{font-size:.76rem;font-weight:700;flex:none;color:var(--muted)}.manage-link{margin-inline-start:12px}
+
+/* Projector display: question, cloud and join code sit inside one real viewport. */
+:root{--typeface:Arial,'Noto Sans Hebrew',sans-serif;font-family:var(--typeface)}
+.presentation-mode{min-height:0;overflow:hidden;font-family:var(--typeface);background:radial-gradient(ellipse at 84% 4%,#eee9fb,transparent 66%),var(--paper)}
+.presentation-mode .top,.presentation-mode footer{display:none}
+.presentation-mode #main{width:100%;max-width:1600px;height:100vh;height:100dvh;padding:clamp(6px,1.6vw,22px);padding-block-end:max(clamp(6px,1.6vw,22px),env(safe-area-inset-bottom));margin-inline:auto}
+#stage{height:100%;min-height:0;display:grid;grid-template-areas:'title qr' 'cloud qr' 'controls controls';grid-template-columns:minmax(0,1fr) clamp(116px,18vw,210px);grid-template-rows:auto minmax(0,1fr) auto;gap:clamp(6px,1.2vw,16px)}
+#stage .stage-title{grid-area:title;display:block;align-self:center;margin:0;min-width:0}
+#stage .stage-title .eyebrow{margin:0 0 4px;font-size:clamp(.72rem,1.3vw,.92rem)}
+#stage .stage-title h1{font-size:clamp(1.3rem,4.8vw,4.5rem);line-height:1.04;letter-spacing:-.035em}
+#stage .qr-card{grid-area:qr;align-self:start;justify-self:stretch;width:100%;border-radius:clamp(9px,1.6vw,20px);margin:0;padding:clamp(5px,1.05vw,15px)}
+#stage .qr-card .eyebrow{margin:0 0 4px;font-size:clamp(.63rem,1.4vw,.85rem)}
+#stage .qr-card img{width:min(100%,164px);margin-inline:auto}
+#stage .qr-card .secondary-link{margin:3px 0 0;font-size:clamp(.6rem,1.35vw,.86rem)}
+#stage .cloud-card{grid-area:cloud;display:grid;grid-template-rows:auto minmax(0,1fr) 16px;width:100%;height:auto;min-height:0;isolation:isolate;border-radius:clamp(10px,2vw,24px)}
+#stage .cloud-meta{margin:3px 8px 0;padding:5px 7px;line-height:1.03;font-size:clamp(.66rem,1.25vw,.91rem)}
+#stage .cloud{position:relative;inset:auto;min-height:0;margin:4px 8px 2px;overflow:hidden;contain:layout paint}
+.cloud-foot{margin:0;padding:1px 8px;font-size:.66rem;text-align:center;color:#efe5ff;line-height:1.1}
+#stage .stage-controls{grid-area:controls;display:flex;gap:6px;min-width:0;align-items:center;justify-content:flex-start}
+#stage .stage-controls button{min-height:36px;font-size:clamp(.7rem,1.35vw,.9rem);padding:5px 9px;flex:none}
+#stage .stage-controls .hint{margin:0;font-size:.68rem}
+#stage .cloud-word{display:block;white-space:normal;inline-size:max-content;max-inline-size:calc(100% - 12px);overflow-wrap:anywhere;text-align:center;animation:word-drift var(--drift-duration,8s) ease-in-out var(--drift-delay,0s) infinite alternate;will-change:transform}
+@keyframes word-drift{0%,100%{transform:translate(-50%,-50%)}32%{transform:translate(calc(-50% + var(--drift-x,2px)),calc(-50% + var(--drift-y,2px)))}68%{transform:translate(calc(-50% - var(--drift-x,2px)),calc(-50% - var(--drift-y,2px)))}}
+#management{width:min(590px,calc(100% - 20px));max-height:min(90vh,720px);max-height:min(90dvh,720px);padding:17px;border:1px solid #e9e4e0;border-radius:17px;background:#fffcf5;color:var(--ink);font-family:var(--typeface);overflow:auto}
+#management::backdrop{background:#201f3bb5}.manager-head,.manager-foot{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:7px}.manager-head h2{margin:0;font-size:1.22rem}.manager-foot .secondary-link{margin:0}.manager-foot{margin-top:12px}
+.presentation-mode #status{position:fixed;z-index:9;inset-inline:12px;inset-block-end:48px;margin-inline:auto;width:fit-content;max-width:calc(100% - 24px);font-size:.86rem}
+@media(max-width:760px){#stage{grid-template-columns:minmax(0,1fr) clamp(78px,23vw,118px);grid-template-areas:'title qr' 'cloud cloud' 'controls controls'} #stage .stage-title h1{font-size:clamp(1rem,6.4vw,2.55rem)} #stage .qr-card img{width:min(100%,94px)} #stage .stage-controls button{flex:0 1 auto}}
+@media(max-height:480px){#stage{gap:5px} #stage .stage-title h1{font-size:clamp(1rem,4.5vw,2.5rem)} #stage .qr-card img{width:min(100%,83px)} #stage .stage-controls button{min-height:30px} #stage .cloud-card{grid-template-rows:auto minmax(0,1fr) 13px}}
+@media(prefers-reduced-motion:reduce){#stage .cloud-word{animation:none;will-change:auto}}
+.logout-manager{margin-top:12px}#management-gate{margin-top:14px}

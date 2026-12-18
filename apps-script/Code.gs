@@ -24,15 +24,21 @@ function validOrigin_(origin) {
 function cloudRequest(op, args) {
   try {
     if (!args || typeof args !== 'object' || Array.isArray(args)) return fail_('INVALID');
-    if (!['join', 'read', 'vote', 'create', 'unlock', 'close', 'remove', 'sessions'].includes(op) ||
-        (op !== 'sessions' && (typeof args.room !== 'string' || !ID.test(args.room)))) return fail_('INVALID');
+    const globalOp = ['sessions','manageUnlock','manageCheck'].includes(op);
+    if (!['join','read','vote','create','unlock','close','remove','export','sessions','manageUnlock','manageCheck'].includes(op) ||
+        (!globalOp && (typeof args.room !== 'string' || !ID.test(args.room)))) return fail_('INVALID');
     const publicOp = op === 'join' || op === 'vote';
     const props = PropertiesService.getScriptProperties();
     const key = props.getProperty('HOST_KEY');
     if (!SECRET.test(key || '')) return fail_('SETUP');
-    if (op === 'sessions' || op === 'create') {
+    if (op === 'manageUnlock') {
+      return sameSecret_(args.key,key) ? {ok:true,manager:managerGrant_(key)} : fail_('HOST');
+    }
+    if (['sessions','manageCheck','close','remove','export'].includes(op) && !managerAllowed_(args.manager,key)) return fail_('MANAGER_AUTH');
+    if (op === 'manageCheck') return {ok:true};
+    if (op === 'sessions') return {ok:true,sessions:listSessions_(rooms_(props),Date.now())};
+    if (op === 'create') {
       if (!sameSecret_(args.key, key)) return fail_('HOST');
-      if (op === 'sessions') return {ok:true, sessions:listSessions_(rooms_(props), Date.now())};
       if (typeof args.join !== 'string' || !ID.test(args.join) || args.join === args.room) return fail_('INVALID');
       if (!cleanPrompt_(args.prompt)) return fail_('PROMPT');
     }
@@ -43,15 +49,15 @@ function cloudRequest(op, args) {
     const slot = args.slot === undefined ? 1 : args.slot; // Accept older Pages tabs, which only send one word.
     if (op === 'vote' && (!Number.isInteger(slot) || slot < 1 || slot > LIMIT.perVoter)) return fail_('PARTICIPANT_LIMIT');
     if (op === 'remove' && !cleanWord_(args.word)) return fail_('WORD');
-    if (['read','close','remove'].includes(op) && (typeof args.grant !== 'string' || !/^[a-f0-9]{64}$/.test(args.grant))) return fail_('AUTH');
+    if (['read','close','remove','export'].includes(op) && (typeof args.grant !== 'string' || !/^[a-f0-9]{64}$/.test(args.grant))) return fail_('AUTH');
     const id = rooms_(props);
-    if (op === 'join' || op === 'read') {
+    if (op === 'join' || op === 'read' || op === 'export') {
       const sheet = id;
       if (!sheet) return fail_('SETUP');
       const found = locate_(sheet, args.room, Date.now(), publicOp);
       if (!found.index) return fail_('ROOM');
-      if (op === 'read' && !allowed_(args, found.room, key)) return fail_('AUTH');
-      const data = publicRoom_(found.room, op === 'read');
+      if (op !== 'join' && !allowed_(args, found.room, key)) return fail_('AUTH');
+      const data = publicRoom_(found.room, op !== 'join');
       if (op === 'join' && validVoter_(args.voter)) data.used = voterWords_(found.room, voterKey_(args.voter)).length;
       return data;
     }
@@ -66,13 +72,13 @@ function cloudRequest(op, args) {
         const pass = sign_('password:' + args.room + ':' + cleanPassword_(args.password), key);
         if (found.index) {
           return found.room.pass === pass && found.room.join === args.join
-            ? {ok: true, grant: grant_(args.room, found.room, key)} : fail_('INVALID');
+            ? {ok: true, grant: grant_(args.room, found.room, key), manager: managerGrant_(key)} : fail_('INVALID');
         }
         if (!found.free) return fail_('ROOM_LIMIT');
         if (locate_(sheet, args.join, now, true).index) return fail_('INVALID');
         const room = { prompt: cleanPrompt_(args.prompt), pass, join: args.join, closes: now + 3600000 * LIMIT.hours, closed: false, entries: [], removed: [] };
         write_(sheet, found.free, args.room, room);
-        return {ok: true, grant: grant_(args.room, room, key)};
+        return {ok: true, grant: grant_(args.room, room, key), manager: managerGrant_(key)};
       }
       if (!found.index) return fail_('ROOM');
       const room = found.room;
@@ -130,6 +136,19 @@ function cleanPassword_(value) {
   if (typeof value !== 'string' || value.length > 128) return '';
   const password = value.normalize('NFC').trim();
   return password.length >= 6 && password.length <= 64 && !/[\p{Cc}\p{Cf}]/u.test(password) ? password : '';
+}
+
+const MANAGER_TTL = 60 * 60 * 1000;
+function managerGrant_(key) {
+  const expiry = Date.now() + MANAGER_TTL;
+  return `${expiry}.${sign_('manager:' + expiry,key)}`;
+}
+function managerAllowed_(value,key) {
+  const parts = typeof value === 'string' ? /^(\d{13})\.([a-f0-9]{64})$/.exec(value) : null;
+  if (!parts) return false;
+  const now = Date.now();
+  const expires = Number(parts[1]);
+  return expires > now && expires <= now + MANAGER_TTL && sameSecret_(parts[2],sign_('manager:' + parts[1],key));
 }
 
 function allowed_(args, room, key) { return sameSecret_(args.grant, grant_(args.room, room, key)); }

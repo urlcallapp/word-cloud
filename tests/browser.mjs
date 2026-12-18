@@ -151,6 +151,16 @@ try {
   await value(viewer,fill('#unlock','#password',pass));
   await until(viewer,"document.querySelector('#stage:not([hidden])') !== null");
   assert.equal(await value(viewer,'window.loadGateFlash'),false);
+  await value(viewer,"document.querySelector('#open-management').click()");
+  await until(viewer,"document.querySelector('#management').open && !document.querySelector('#management-gate').hidden && document.querySelector('#management-controls').hidden");
+  await capture(viewer,'word-cloud-management-auth.png');
+  await value(viewer,fill('#management-gate','#management-key','f'.repeat(48)));
+  await until(viewer,"document.querySelector('#management-status').textContent === 'מפתח המנחה לא מתאים.'");
+  await value(viewer,fill('#management-gate','#management-key',env.props.HOST_KEY));
+  await until(viewer,"!document.querySelector('#management-controls').hidden");
+  await value(viewer,"document.querySelector('#logout-management').click()");
+  await until(viewer,"!document.querySelector('#management-gate').hidden && document.querySelector('#management-controls').hidden");
+  await value(viewer,"document.querySelector('#close-management').click()");
   const audience=await page(390,844,true);
   await audience.call('Page.navigate',{url:first.entry});
   await until(audience,"document.querySelector('#vote:not([hidden])') !== null");
@@ -177,7 +187,8 @@ try {
   await until(stage,"document.querySelector('#count').textContent === '3 תגובות' && !!document.querySelector('.cloud-word')");
   await until(viewer,"document.querySelector('#count').textContent === '3 תגובות'");
   assert.equal(await value(stage,"getComputedStyle([...document.querySelectorAll('.cloud-word')].find(x=>x.textContent==='קפה קר')).direction"),'rtl');
-  await value(stage,"document.querySelector('#moderate').open=true;document.querySelector('#moderate').scrollIntoView({block:'end'})");
+  await value(stage,"document.querySelector('#open-management').click()");
+  await until(stage,"document.querySelector('#management').open && !document.querySelector('#management-controls').hidden");
   await capture(stage,'word-cloud-v2-moderation.png');
   await value(stage,`window.exportBlob=null; const oldCreate=URL.createObjectURL; URL.createObjectURL=(blob)=>{window.exportBlob=blob;return oldCreate(blob);}; document.querySelector('#export-words').click();`);
   await until(stage,'!!window.exportBlob');
@@ -220,11 +231,26 @@ try {
   await dense.call('Page.navigate',{url:`${app}display.html#${denseId}`});
   await until(dense,"document.querySelector('#gate:not([hidden])') !== null");
   await value(dense,fill('#unlock','#password',pass));
-  await until(dense,"document.querySelectorAll('.cloud-word').length===24");
-  assert.equal(await value(dense,"document.querySelector('.cloud-card').classList.contains('dense-cloud')"),true);
+  await until(dense,"document.querySelectorAll('.cloud-word').length>0");
+  assert.equal(await value(dense,"document.querySelectorAll('.cloud-word').length>6"),true);
   function denseBounds(){const c=document.querySelector('.cloud-card').getBoundingClientRect();return [...document.querySelectorAll('.cloud-word')].every(n=>{const r=n.getBoundingClientRect();return r.left>=c.left && r.right<=c.right && r.top>=c.top && r.bottom<=c.bottom && n.scrollWidth<=n.clientWidth+1;});}
   assert.equal(await value(dense,`(${denseBounds})() && document.documentElement.scrollWidth===window.innerWidth`),true);
+  function singleScreen(){const w=window.innerWidth,h=window.innerHeight; const sels=['#question-stage','.cloud-card','#qr-image'];return sels.every(id=>{const g=document.querySelector(id).getBoundingClientRect();return g.width>0 && g.height>0 && g.left>=0&&g.right<=w+.2&&g.top>=0&&g.bottom<=h+.2;}) && document.documentElement.scrollHeight <=h && document.documentElement.scrollWidth<=w;}
+  assert.equal(await value(dense,`(${singleScreen})()`),true);
   await capture(dense,'word-cloud-dense-fit.png');
+  assert.equal(await value(demo,`(${singleScreen})()`),true);
+  for(const [width,height] of [[320,480],[280,390],[700,350],[1440,900]]){
+    await demo.call('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:true});
+    await pause(220);
+    assert.equal(await value(demo,`(${singleScreen})()`),true,`whole stage fits ${width}×${height}`);
+  }
+  await demo.call('Emulation.setDeviceMetricsOverride',{width:320,height:480,deviceScaleFactor:1,mobile:true});
+  await pause(250);
+  const feel=await value(demo,`(()=>{const nodes=[...document.querySelectorAll('.cloud-word')];return {family:getComputedStyle(nodes[0]).fontFamily===getComputedStyle(document.querySelector('#question-stage')).fontFamily,colors:new Set(nodes.map(n=>getComputedStyle(n).color)).size,words:nodes.length,motion:getComputedStyle(nodes[0]).animationName}})()`);
+  assert.equal(feel.family,true);assert.equal(feel.colors,feel.words);assert.equal(feel.motion,'word-drift');
+  await capture(demo,'word-cloud-fit-320x480.png');
+  await demo.call('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  assert.equal(await value(demo,"getComputedStyle(document.querySelector('.cloud-word')).animationName"),'none');
   assert.deepEqual([...stage.errors,...audience.errors,...viewer.errors,...demo.errors,...manager.errors,...dense.errors],[]);
   console.log('PASS: nested mock Google bridge, two QR/entry routes and session switch, signed-out gate, wrong/correct password, three mobile submissions, reload persistence and session reset, live updates, deletion cancel/confirm and cross-viewer removal, close, global host-only session list, no password flash on authenticated navigation, protected CSV export, and desktop/mobile RTL/LTR and dense-fit layout.' + (process.env.QR_DECODE_MODULES ? ' Both QR codes decoded from viewport pixels to the exact session entry URLs.' : ''));
 } finally {

@@ -9,6 +9,8 @@ const code=(env,op,input)=>env.call(op,input).code;
 const hexId=n=>n.toString(16).padStart(24,'0');
 const vote=(env,word,id=voter,target=join)=>env.call('vote',{room:target,voter:id,word});
 
+const host = env => env.call('manageUnlock',{key}).manager;
+
 test('requires host key, uses distinct IDs and idempotent creation, stores no plaintext credential', () => {
   const env=setup();
   assert.equal(code(env,'create',{...args,key:'d'.repeat(48)}),'HOST');
@@ -58,15 +60,15 @@ test('single anonymous submission + idempotent retry, aggregates Hebrew and Engl
 test('moderation needs an authorized display, removes matching votes and blocks recurrence in that session', () => {
   const env=setup(); const {grant}=env.call('create',args);
   vote(env,'coffee'); vote(env,'Coffee',hexId(1)); vote(env,'מוזיקה',hexId(2));
-  assert.equal(code(env,'remove',{room,word:'coffee'}),'AUTH');
-  assert.equal(code(env,'remove',{room:join,word:'coffee',grant}),'ROOM');
-  assert.equal(code(env,'remove',{room,word:'coffee',grant:'f'.repeat(64)}),'AUTH');
-  const response=env.call('remove',{room,word:'COFFEE',grant});
+  assert.equal(code(env,'remove',{room,word:'coffee'}),'MANAGER_AUTH');
+  assert.equal(code(env,'remove',{room:join,word:'coffee',grant,manager:host(env)}),'ROOM');
+  assert.equal(code(env,'remove',{room,word:'coffee',grant:'f'.repeat(64),manager:host(env)}),'AUTH');
+  const response=env.call('remove',{room,word:'COFFEE',grant,manager:host(env)});
   assert.equal(response.total,1); assert.deepEqual(response.words,[{word:'מוזיקה',count:1}]);
   assert.ok(!JSON.stringify(env.rows).includes('coffee'));
   assert.equal(vote(env,'coffee',hexId(3)).code,'REMOVED');
   assert.equal(vote(env,'Tea').code,'ALREADY');
-  assert.equal(env.call('remove',{room,word:'coffee',grant}).total,1);
+  assert.equal(env.call('remove',{room,word:'coffee',grant,manager:host(env)}).total,1);
 });
 test('starts fully isolated rounds with separate entry, credentials and cloud', () => {
   const env=setup(); const {grant}=env.call('create',args);
@@ -76,7 +78,7 @@ test('starts fully isolated rounds with separate entry, credentials and cloud', 
   assert.equal(code(env,'create',{...next,room:hexId(3)}),'INVALID');
   assert.equal(code(env,'read',{room:next.room,grant}),'AUTH');
   assert.equal(code(env,'unlock',{room:next.room,password}),'AUTH');
-  vote(env,'coffee'); env.call('remove',{room,grant,word:'coffee'});
+  vote(env,'coffee'); env.call('remove',{room,grant,word:'coffee',manager:host(env)});
   assert.equal(env.call('join',{room:next.join}).prompt,'Another session?');
   assert.equal(vote(env,'coffee',voter,next.join).ok,true);
   assert.deepEqual(env.call('read',{room:next.room,grant:grant2}).words,[{word:'coffee',count:1}]);
@@ -95,9 +97,9 @@ test('restricts word characters, uses formula-free storage, ignores unknown oper
 test('close needs display grant, is idempotent, and stops submissions', () => {
   const env=setup(); const {grant}=env.call('create',args);
   vote(env,'מוזיקה');
-  assert.equal(code(env,'close',{room,grant:'c'.repeat(64)}),'AUTH');
-  assert.equal(env.call('close',{room,grant}).closed,true);
-  assert.equal(env.call('close',{room,grant}).ok,true);
+  assert.equal(code(env,'close',{room,grant:'c'.repeat(64),manager:host(env)}),'AUTH');
+  assert.equal(env.call('close',{room,grant,manager:host(env)}).closed,true);
+  assert.equal(env.call('close',{room,grant,manager:host(env)}).ok,true);
   assert.equal(env.call('read',{room,grant}).words[0].word,'מוזיקה');
   assert.equal(vote(env,'other',hexId(1)).code,'CLOSED');
   assert.equal(env.writes(),3);
@@ -110,7 +112,7 @@ test('caps 200 submissions, 16 sessions, and lets expired slots be reused', () =
   const access=env.call('unlock',{room:hexId(0),password}).grant;
   assert.equal(env.call('read',{room:hexId(0),grant:access}).full,true);
   assert.equal(vote(env,'extra',hexId(200),hexId(100)).code,'FULL');
-  for(let i=0;i<200;i++) assert.equal(env.call('remove',{room:hexId(0),grant:access,word:`word ${i}`}).ok,true);
+  for(let i=0;i<200;i++) assert.equal(env.call('remove',{room:hexId(0),grant:access,word:`word ${i}`,manager:host(env)}).ok,true);
   assert.ok(env.rows[1][1].length < 50000);
   env.fastForward(24*3600000);
   assert.equal(code(env,'join',{room:hexId(100)}),'ROOM');
@@ -201,7 +203,7 @@ test('permits three sequential words per tab per session and counts each separat
 test('pre-update responses occupy slot one and moderated words still use an allowance', () => {
   const env=setup(); const {grant}=env.call('create',args);
   assert.equal(vote(env,'old word').used,1); // A cached client doesn't include a slot number.
-  env.call('remove',{room,word:'old word',grant});
+  env.call('remove',{room,word:'old word',grant,manager:host(env)});
   assert.equal(env.call('join',{room:join,voter}).used,1);
   assert.equal(env.call('vote',{room:join,slot:2,voter,word:'new words'}).used,2);
   assert.equal(env.call('vote',{room:join,slot:3,voter,word:'a'.repeat(29)}).code,'WORD');
@@ -210,22 +212,37 @@ test('pre-update responses occupy slot one and moderated words still use an allo
 });
 
 test('only the host key lists all unexpired session links; it returns no audience IDs or grants', () => {
-  const env=setup(); assert.equal(env.call('sessions',{key}).sessions.length,0);
-  assert.equal(env.call('sessions',{}).code,'HOST');
-  assert.equal(env.call('sessions',{key:'f'.repeat(48)}).code,'HOST');
+  const env=setup(); assert.equal(env.call('sessions',{manager:host(env)}).sessions.length,0);
+  assert.equal(env.call('sessions',{}).code,'MANAGER_AUTH');
+  assert.equal(env.call('manageUnlock',{key:'f'.repeat(48)}).code,'HOST');
   const {grant}=env.call('create',args);
   const next={...args,room:hexId(10),join:hexId(11),prompt:'Second device session'};
   env.call('create',next);
-  env.call('close',{room,grant});
-  const result=env.call('sessions',{key});
+  env.call('close',{room,grant,manager:host(env)});
+  const result=env.call('sessions',{manager:host(env)});
   assert.deepEqual(result.sessions.map(r=>[r.id,r.prompt,r.closed]),[[next.room,next.prompt,false],[room,prompt,true]]);
   assert.deepEqual(Object.keys(result.sessions[0]).sort(),['closed','expires','id','prompt']);
   env.fastForward(24*3600000);
-  assert.deepEqual(env.call('sessions',{key}).sessions,[]);
+  assert.deepEqual(env.call('sessions',{manager:host(env)}).sessions,[]);
 });
 
 test('CSV export preserves Hebrew counts and escapes commas, quotes and formulas', async () => {
   const {wordsCsv}=await import('../export.js');
   assert.equal(wordsCsv([{word:'קפה',count:2},{word:'a,b"c',count:3},{word:'=1+1',count:1}]),
     '\uFEFF"מילה","מספר הופעות"\r\n"קפה","2"\r\n"a,b""c","3"\r\n"\'=1+1","1"\r\n');
+});
+
+
+test('management key unlocks a short-lived grant; a display password alone cannot export or mutate', () => {
+  const env=setup(); const created=env.call('create',args);
+  const display=env.call('unlock',{room,password});
+  assert.equal(display.manager,undefined);
+  assert.equal(env.call('read',{room,grant:display.grant}).ok,true);
+  for(const op of ['remove','close','export']) assert.equal(env.call(op,{room,grant:display.grant,word:'coffee'}).code,'MANAGER_AUTH');
+  assert.equal(env.call('export',{room,manager:created.manager}).code,'AUTH');
+  assert.equal(env.call('export',{room,grant:display.grant,manager:created.manager}).ok,true);
+  assert.equal(env.call('manageCheck',{manager:created.manager.slice(0,-1)+'x'}).code,'MANAGER_AUTH');
+  env.fastForward(3600000);
+  assert.equal(env.call('manageCheck',{manager:created.manager}).code,'MANAGER_AUTH');
+  assert.equal(env.call('read',{room,grant:display.grant}).ok,true);
 });

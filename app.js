@@ -1,7 +1,7 @@
 import { SCRIPT_URL } from './config.js';
-import { connect, randomHex, scriptEndpoint } from './transport.js?v=20261218-3';
-import { paintCloud } from './cloud.js?v=20261218-3';
-import { wordsCsv } from './export.js?v=20261218-3';
+import { connect, randomHex, scriptEndpoint } from './transport.js?v=20261218-4';
+import { paintCloud } from './cloud.js?v=20261218-4';
+import { wordsCsv } from './export.js?v=20261218-4';
 import { qrImage } from './qr.js';
 
 const SAMPLE = {
@@ -12,7 +12,7 @@ const errors = {
   CONNECT: 'לא הצלחנו להתחבר. בדקו את החיבור ונסו שוב.',
   SETUP: 'החיבור לענן עדיין לא הוגדר.', ERROR: 'משהו השתבש. נסו שוב.',
   ROOM: 'הקישור לא פעיל או שפג תוקפו. בקשו קישור חדש מהמנחה.',
-  HOST: 'מפתח המנחה לא מתאים.', PROMPT: 'כתבו שאלה עד 80 תווים.',
+  HOST: 'מפתח המנחה לא מתאים.', MANAGER_AUTH: 'נדרש מפתח מנחה כדי לנהל את הסבב.', PROMPT: 'כתבו שאלה עד 80 תווים.',
   AUTH: 'סיסמת התצוגה לא מתאימה.', AUTH_RATE: 'יותר מדי ניסיונות. חכו דקה ונסו שוב.',
   PASSWORD_FORMAT: 'סיסמת התצוגה צריכה להכיל בין 6 ל־64 תווים.',
   WORD: 'כתבו עד 28 תווים, באותיות או מספרים.', REMOVED: 'המילה הזאת לא זמינה בסבב. אפשר לבחור מילה אחרת.',
@@ -29,9 +29,20 @@ const storage = {
   get(name) { try { return sessionStorage.getItem(`word-cloud:${name}`); } catch { return null; } },
   set(name, val) { try { sessionStorage.setItem(`word-cloud:${name}`, val); } catch { /* This tab still works. */ } }
 };
-let api, grant, snapshot, words = [], paintKey = '', poll, statusKind, createAttempt, audienceVoter, audienceUsed = 0, sending = false, mutating = false, pollEpoch = 0;
-function show(view) { for (const id of ['home', 'audience', 'gate', 'display-loading', 'stage']) { if ($(id)) $(id).hidden = id !== view; } }
-function status(message, kind = '') { statusKind = kind; $('status').textContent = message || ''; $('status').hidden = !message; }
+let api, grant, manager = storage.get('manager'), managerReady = false, snapshot, words = [], paintKey = '', poll, statusKind, createAttempt, audienceVoter, audienceUsed = 0, sending = false, mutating = false, pollEpoch = 0;
+function show(view) {
+  for (const id of ['home', 'audience', 'gate', 'display-loading', 'stage']) { if ($(id)) $(id).hidden = id !== view; }
+  document.body.classList.toggle('presentation-mode', view === 'stage');
+}
+function status(message, kind = '') {
+  statusKind = kind;
+  $('status').textContent = message || '';
+  $('status').hidden = !message || Boolean($('management')?.open);
+  if ($('management-status')) {
+    $('management-status').textContent = message || '';
+    $('management-status').hidden = !message || !$('management').open;
+  }
+}
 function explain(err) { return errors[err?.message] || errors.ERROR; }
 async function request(op, args) {
   if (!SCRIPT_URL) throw Error('SETUP');
@@ -116,12 +127,13 @@ function showRounds() {
 }
 function render() {
   if (!$('stage') || $('stage').hidden || !snapshot) return;
-  const drawn = paintCloud($('cloud'), $('accessible-words'), words);
+  const drawn = paintCloud($('cloud'), $('accessible-words'), words, room || 'sample');
   $('cloud-limit').hidden = drawn === undefined || drawn >= words.length;
   $('cloud-limit').textContent = drawn < words.length ? `מוצגות ${drawn} מתוך ${words.length} מילים, לפי שכיחות.` : '';
 }
 function moderationView() {
-  $('moderate').hidden = demo;
+  $('moderate').hidden = demo || !managerReady;
+  if (!managerReady) return;
   $('export-words').disabled = words.length === 0;
   const list = $('moderate-words');
   const existing = new Map(Array.from(list.children).map(li => [li.dataset.word, li]));
@@ -157,6 +169,7 @@ function update(data) {
   $('cloud-state').textContent = demo ? 'נתוני דוגמה' : data.closed ? 'הסבב נסגר' : data.full ? 'הסבב מלא' : 'סבב פתוח';
   $('empty-cloud').hidden = !!words.length;
   $('close-room').hidden = demo || data.closed;
+  $('open-management').hidden = demo;
   if (demo || data.join) showInvite(data.join);
   const key = JSON.stringify(words);
   if (key !== paintKey) { paintKey = key; render(); if(!demo) moderationView(); }
@@ -187,12 +200,12 @@ function scheduleRead() {
   poll = setTimeout(refresh, document.hidden || snapshot?.closed ? 14000 : 4000 + Math.random() * 1000);
 }
 async function change(op, extra, success) {
-  if (!grant || mutating) return;
+  if (!grant || !managerReady || mutating) return;
   mutating = true;
   pollEpoch++;
   clearTimeout(poll);
-  try { const data = await request(op, {room, grant, ...extra}); update(data); status(success); }
-  catch(err) { status(explain(err)); }
+  try { const data = await request(op, {room, grant, manager, ...extra}); update(data); status(success); }
+  catch(err) { if(err?.message==='MANAGER_AUTH') lockManagement(); status(explain(err)); }
   finally { mutating = false; scheduleRead(); }
 }
 $('list-sessions')?.addEventListener('submit', async e => {
@@ -207,7 +220,9 @@ $('list-sessions')?.addEventListener('submit', async e => {
   button.disabled = true;
   status('טוען את הסבבים…');
   try {
-    const data = await request('sessions', {key});
+    const login = await request('manageUnlock', {key});
+    saveManager(login.manager);
+    const data = await request('sessions', {manager});
     input.value = '';
     const items = data.sessions.map(({id,prompt,closed}) => {
       const li = document.createElement('li');
@@ -238,6 +253,7 @@ $('create')?.addEventListener('submit', async e => {
   try {
     const data = await request('create', { ...createAttempt, key });
     storage.set(`display:${createAttempt.room}`, data.grant);
+    if (data.manager) saveManager(data.manager);
     rememberRound(createAttempt.room, prompt);
     $('key').value = '';
     $('display-new').value = '';
@@ -287,17 +303,54 @@ $('vote')?.addEventListener('submit', async e => {
 });
 $('retry-join')?.addEventListener('click', join);
 $('copy-link')?.addEventListener('click', async () => {
-  $('link-row').hidden = false;
   const input = $('share-link');
   try { await navigator.clipboard.writeText(input.value); status('הקישור הועתק'); }
-  catch { input.focus(); input.select(); status('אפשר להעתיק את הקישור מהשדה.'); }
+  catch { status('אפשר ללחוץ על דף ההזנה שליד ה־QR ולהעתיק את הכתובת.'); }
 });
+function saveManager(token) { manager = token || ''; storage.set('manager',manager); }
+function managerMode(mode) {
+  managerReady = mode === 'ready';
+  $('management-loading').hidden = mode !== 'loading';
+  $('management-gate').hidden = mode !== 'gate';
+  $('management-controls').hidden = !managerReady;
+  if (managerReady) { $('link-row').hidden = false; moderationView(); }
+  else $('moderate-words').replaceChildren();
+}
+function lockManagement() { saveManager(''); managerMode('gate'); }
+$('open-management')?.addEventListener('click', async () => {
+  if (!grant || demo || $('management').open) return;
+  managerMode(manager ? 'loading' : 'gate');
+  $('management').showModal();
+  status();
+  if (!manager) return;
+  try { await request('manageCheck', {manager}); if($('management').open) managerMode('ready'); }
+  catch(err) { if(err?.message==='MANAGER_AUTH') lockManagement(); else managerMode('gate'); status(explain(err)); }
+});
+$('management-gate')?.addEventListener('submit', async e => {
+  e.preventDefault();
+  const input = $('management-key');
+  const key = input.value.trim().toLowerCase();
+  if (!/^[a-f0-9]{48}$/.test(key)) { status(errors.HOST); return; }
+  const button=e.currentTarget.querySelector('button');
+  button.disabled=true;
+  status('בודק מפתח…');
+  try {
+    const data=await request('manageUnlock',{key});
+    saveManager(data.manager);
+    input.value='';
+    if ($('management').open) { managerMode('ready'); status(); }
+  } catch(err) { status(explain(err)); }
+  finally { button.disabled=false; }
+});
+$('logout-management')?.addEventListener('click', () => { lockManagement(); status(); });
+$('close-management')?.addEventListener('click', () => $('management').close());
+$('management')?.addEventListener('close', () => { managerMode('gate'); status(); });
 $('export-words')?.addEventListener('click', async () => {
-  if (!grant || demo) return;
+  if (!grant || !managerReady || demo) return;
   const button = $('export-words');
   button.disabled = true;
   try {
-    const data = await request('read', { room, grant });
+    const data = await request('export', { room, grant, manager });
     if (!data.words.length) { status('אין מילים לייצוא בסבב הזה.'); return; }
     const blob = new Blob([wordsCsv(data.words)], {type:'text/csv;charset=utf-8'});
     const objectUrl = URL.createObjectURL(blob);
@@ -309,19 +362,14 @@ $('export-words')?.addEventListener('click', async () => {
     link.remove();
     setTimeout(() => URL.revokeObjectURL(objectUrl), 30000);
     status('קובץ המילים מוכן להורדה.');
-  } catch(err) { status(explain(err)); }
+  } catch(err) { if(err?.message==='MANAGER_AUTH') lockManagement(); status(explain(err)); }
   finally { button.disabled = words.length === 0; }
 });
 $('close-room')?.addEventListener('click', () => {
-  if (grant && confirm('לסגור את הסבב? לא יהיה אפשר לשלוח תשובות נוספות.')) void change('close', {}, 'הסבב נסגר. הענן נשאר בתצוגה.');
+  if (grant && managerReady && confirm('לסגור את הסבב? לא יהיה אפשר לשלוח תשובות נוספות.')) void change('close', {}, 'הסבב נסגר. הענן נשאר בתצוגה.');
 });
 if ($('cloud')) {
-  let lastWidth;
-  new ResizeObserver(([box]) => {
-    if (box.contentRect.width === lastWidth) return;
-    lastWidth = box.contentRect.width;
-    render();
-  }).observe($('cloud').parentElement);
+  new ResizeObserver(render).observe($('cloud'));
   window.addEventListener('resize', render);
 }
 window.addEventListener('hashchange', () => location.reload());
@@ -338,7 +386,8 @@ if (window.top === window) {
     if (demo) {
       show('stage');
       $('stage-label').textContent = 'תצוגה לדוגמה';
-      $('stage-hint').textContent = 'סבב לדוגמה. התשובות כאן לא נשמרות.';
+      $('stage-hint').textContent = 'נתוני דוגמה בלבד';
+      $('stage-hint').hidden = false;
       update(SAMPLE);
     } else if (validRoom) {
       grant = storage.get(`display:${room}`);
