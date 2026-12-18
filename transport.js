@@ -32,7 +32,9 @@ export function connect(raw) {
       resolveReady();
       return;
     }
-    if (event.source !== source || event.origin !== origin || m.type !== 'cloud:response') return;
+    // WebKit can hand back different WindowProxy wrappers for the same nested Google frame.
+    // Authenticate by the pinned origin, private per-connection nonce (above), and pending request ID.
+    if (!event.source || event.origin !== origin || m.type !== 'cloud:response') return;
     const waiter = pending.get(m.id);
     if (waiter) {
       pending.delete(m.id);

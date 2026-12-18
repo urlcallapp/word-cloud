@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setup } from './mock.mjs';
-import { bridgeOrigin, scriptEndpoint } from '../transport.js';
+import { bridgeOrigin, connect, scriptEndpoint } from '../transport.js';
 import { qrImage } from '../qr.js';
 const room = 'c'.repeat(24), join='d'.repeat(24), key='a'.repeat(48), voter='e'.repeat(24), prompt='מה נותן לכם אנרגיה?', password='example pass';
 const args={room, join, key, password, prompt};
@@ -148,4 +148,35 @@ test('only an authorized host creates the private app-owned Sheet, once', () => 
   assert.equal(env.writes(),2);
   assert.equal(env.call('create',args).ok,true);
   assert.equal(env.writes(),2);
+});
+
+
+test('correlates the real Google response after a WebKit WindowProxy identity change', async () => {
+  const origin = 'https://test-script.googleusercontent.com';
+  let receive, frame, outgoing;
+  globalThis.window = {addEventListener: (_, fn) => receive = fn, removeEventListener() {}};
+  globalThis.document = {createElement: () => ({remove() {}}), body: {append: node => frame = node}};
+  try {
+    const api = connect('https://script.google.com/macros/s/TEST/exec');
+    const nonce = new URL(frame.src).searchParams.get('nonce');
+    const ask = {postMessage: (data, o) => { assert.equal(o, origin); outgoing = data; }};
+    receive({source:ask, origin, data:{type:'cloud:ready',nonce}});
+    const result = api.request('join',{room:join});
+    await Promise.resolve();
+    assert.equal(outgoing.op,'join');
+    const valid = {type:'cloud:response',nonce,id:outgoing.id,result:{ok:true,prompt:'Ready'}};
+    const changedProxy = {};
+    assert.notEqual(changedProxy, ask);
+    for(const attempt of [
+      {source:changedProxy,origin:'https://attacker.example',data:valid},
+      {source:changedProxy,origin,data:{...valid,nonce:'wrong'}},
+      {source:changedProxy,origin,data:{...valid,id:'unknown'}},
+      {source:null,origin,data:valid}
+    ]) receive({...attempt,data:{...attempt.data,result:{ok:false}}});
+    receive({source:changedProxy,origin,data:valid});
+    assert.deepEqual(await result,{ok:true,prompt:'Ready'});
+  } finally {
+    delete globalThis.window;
+    delete globalThis.document;
+  }
 });

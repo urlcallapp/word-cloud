@@ -1,5 +1,5 @@
 import { SCRIPT_URL } from './config.js';
-import { connect, randomHex, scriptEndpoint } from './transport.js';
+import { connect, randomHex, scriptEndpoint } from './transport.js?v=20261218-2';
 import { paintCloud } from './cloud.js';
 import { qrImage } from './qr.js';
 
