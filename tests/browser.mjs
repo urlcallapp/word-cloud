@@ -102,10 +102,10 @@ async function checkQr(tab, expected){
   return img;
 }
 const pass='round pass 7', pass2='round pass 8', question='מה נותן לכם אנרגיה?', question2='מה משמח אתכם?';
-async function createRoom(tab,prompt,password){
+async function createRoom(tab,prompt,password,wordLimit=3){
   await tab.call('Page.navigate',{url:app});
   await until(tab,"document.querySelector('#home:not([hidden])') !== null");
-  await value(tab,`document.querySelector('#prompt').value=${JSON.stringify(prompt)};document.querySelector('#display-new').value=${JSON.stringify(password)};document.querySelector('#key').value=${JSON.stringify(env.props.HOST_KEY)};document.querySelector('#create').requestSubmit()`);
+  await value(tab,`document.querySelector('#prompt').value=${JSON.stringify(prompt)};document.querySelector('#display-new').value=${JSON.stringify(password)};document.querySelector('#key').value=${JSON.stringify(env.props.HOST_KEY)};document.querySelector('#limit-new').value=${JSON.stringify(wordLimit)};document.querySelector('#create').requestSubmit()`);
   const room=await until(tab,"location.pathname.endsWith('/display.html') && location.hash.slice(1)");
   const entry=await until(tab,"document.querySelector('#stage:not([hidden])') && !document.querySelector('#qr-image').hidden && document.querySelector('#entry-direct').href");
   return {room,entry};
@@ -226,6 +226,24 @@ try {
   await value(manager,"document.querySelector('#all-sessions-list button').click(); document.querySelector('#confirm-delete').click()");
   await until(manager,"!document.querySelector('#all-sessions-empty').hidden && !document.querySelector('#delete-confirm').open");
   assert.equal(env.call('read',{room:second.room,grant:grant2}).code,'ROOM');
+  const custom=await createRoom(stage,'מבחן מכסה',pass,1);
+  await audience.call('Page.navigate',{url:custom.entry});
+  await until(audience,"document.querySelector('#vote:not([hidden])') && document.querySelector('#word-hint').textContent.includes('מכסה לסבב: 1')");
+  await value(audience,fill('#vote','#word','ראשון'));
+  await until(audience,"document.querySelector('#vote[hidden]') && document.querySelector('#thanks').textContent.includes('1 מתוך 1')");
+  await value(stage,"document.querySelector('#open-management').click()");
+  await until(stage,"!document.querySelector('#management-controls').hidden && document.querySelector('#limit-edit').value==='1'");
+  await capture(stage,'word-cloud-host-limit.png');
+  await value(stage,fill('#limit-management','#limit-edit','4'));
+  await until(stage,"document.querySelector('#management-status').textContent.includes('מכסת המילים עודכנה')");
+  await value(audience,"document.querySelector('#check-word-limit').click()");
+  await until(audience,"document.querySelector('#vote:not([hidden])') && document.querySelector('#word-label').textContent.includes('השנייה') && document.querySelector('#word-hint').textContent.includes('מכסה לסבב: 4')");
+  await capture(audience,'word-cloud-entry-limit.png');
+  for(const [n,word] of [[2,'שני'],[3,'שלישי'],[4,'רביעי']]) {
+    await value(audience,fill('#vote','#word',word));
+    await until(audience,`document.querySelector('#thanks').textContent.includes('${n} מתוך 4')`);
+  }
+  assert.equal(await value(audience,"document.querySelector('#vote').hidden"),true);
   const demo=await page(1440,920);
   await demo.call('Page.navigate',{url:`${app}display.html?demo=1`});
   assert.equal(await until(demo,"document.querySelectorAll('.cloud-word').length"),13);
@@ -271,7 +289,7 @@ try {
   await demo.call('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
   assert.equal(await value(demo,"getComputedStyle(document.querySelector('.cloud-word')).animationName"),'none');
   assert.deepEqual([...stage.errors,...audience.errors,...viewer.errors,...demo.errors,...manager.errors,...dense.errors],[]);
-  console.log('PASS: nested mock Google bridge, two QR/entry routes and session switch, signed-out gate, wrong/correct password, three mobile submissions, reload persistence and session reset, live updates, deletion cancel/confirm and cross-viewer removal, close, complete session deletion and invalidated links, global host-only session list, no password flash on authenticated navigation, protected CSV export, and desktop/mobile RTL/LTR and dense-fit layout.' + (process.env.QR_DECODE_MODULES ? ' Both QR codes decoded from viewport pixels to the exact session entry URLs.' : ''));
+  console.log('PASS: nested mock Google bridge, two QR/entry routes and session switch, signed-out gate, wrong/correct password, three mobile submissions, reload persistence and session reset, live updates, deletion cancel/confirm and cross-viewer removal, close, per-session cap and live host changes, complete session deletion and invalidated links, global host-only session list, no password flash on authenticated navigation, protected CSV export, and desktop/mobile RTL/LTR and dense-fit layout.' + (process.env.QR_DECODE_MODULES ? ' Both QR codes decoded from viewport pixels to the exact session entry URLs.' : ''));
 } finally {
   for(const tab of tabList)tab.close();
   child.kill();

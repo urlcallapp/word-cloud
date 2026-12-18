@@ -42,3 +42,5 @@ input[dir=auto]:placeholder-shown{direction:rtl}
 #delete-confirm{inline-size:min(calc(100% - 24px),440px);margin:auto;border:1px solid #e9e4e0;border-radius:18px;padding:20px;background:#fffcf5;color:var(--ink);box-shadow:0 18px 55px #201f3b38;overflow:auto;max-block-size:calc(100dvh - 24px)}
 #delete-confirm::backdrop{background:#201f3bb5}#delete-confirm h2{margin:0}#delete-target{font-weight:700;overflow-wrap:anywhere}#delete-confirm .manager-foot{justify-content:flex-end}#delete-error{margin:10px 0 0}
 #all-sessions-list li{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding-block:4px}#all-sessions-list a{flex:1;min-inline-size:0;overflow-wrap:anywhere}#all-sessions-list button{font-size:.82rem;flex:none}
+
+.limit-controls{margin-top:14px;padding:12px;border:1px solid var(--line);border-radius:12px}.limit-controls .hint{margin:0}.limit-controls input,#limit-new{inline-size:min(100%,10rem)}#check-word-limit{margin-top:12px}

@@ -17,7 +17,7 @@ const errors = {
   PASSWORD_FORMAT: 'סיסמת התצוגה צריכה להכיל בין 6 ל־64 תווים.',
   WORD: 'כתבו עד 28 תווים, באותיות או מספרים.', REMOVED: 'המילה הזאת לא זמינה בסבב. אפשר לבחור מילה אחרת.',
   ALREADY: 'התשובה הקודמת כבר נקלטה.', SLOT: 'אפשר לשלוח תשובה אחת בכל פעם.',
-  PARTICIPANT_LIMIT: 'כבר שלחתם את כל 3 המילים לסבב הזה.', BUSY: 'יש עומס רגעי. נסו שוב בעוד כמה שניות.',
+  PARTICIPANT_LIMIT: 'הגעתם למכסת המילים לסבב הזה.', LIMIT: 'בחרו מספר שלם בין 1 ל־200.', BUSY: 'יש עומס רגעי. נסו שוב בעוד כמה שניות.',
   FULL: 'הסבב הגיע למספר התשובות המרבי.', CLOSED: 'הסבב נסגר.',
   ROOM_LIMIT: 'אין מקום לסבב חדש כרגע. נסו שוב מאוחר יותר.'
 };
@@ -29,7 +29,7 @@ const storage = {
   get(name) { try { return sessionStorage.getItem(`word-cloud:${name}`); } catch { return null; } },
   set(name, val) { try { sessionStorage.setItem(`word-cloud:${name}`, val); } catch { /* This tab still works. */ } }
 };
-let api, grant, manager = storage.get('manager'), managerReady = false, snapshot, words = [], paintKey = '', poll, statusKind, createAttempt, audienceVoter, audienceUsed = 0, sending = false, mutating = false, pollEpoch = 0, readFailures = 0;
+let api, grant, manager = storage.get('manager'), managerReady = false, snapshot, words = [], paintKey = '', poll, statusKind, createAttempt, audienceVoter, audienceUsed = 0, audienceLimit = 3, sending = false, mutating = false, pollEpoch = 0, readFailures = 0;
 function show(view) {
   for (const id of ['home', 'audience', 'gate', 'display-loading', 'unavailable', 'stage']) { if ($(id)) $(id).hidden = id !== view; }
   document.body.classList.toggle('presentation-mode', view === 'stage');
@@ -61,18 +61,25 @@ function voterId() {
   storage.set(`voter:${room}`, audienceVoter);
   return audienceVoter;
 }
+function validWordLimit(n) { return Number.isInteger(n) && n >= 1 && n <= 200; }
 function renderAudience(data) {
-  if (Number.isInteger(data.used) && data.used >= 0) audienceUsed = Math.min(3, data.used);
+  if (validWordLimit(data.wordLimit)) audienceLimit = data.wordLimit;
+  if (Number.isInteger(data.used) && data.used >= 0) audienceUsed = data.used;
   const stopped = data.closed || data.full;
-  $('vote').hidden = audienceUsed >= 3 || stopped;
-  $('word-label').textContent = wordLabels[Math.min(audienceUsed, 2)];
+  const reached = audienceUsed >= audienceLimit;
+  $('vote').hidden = reached || stopped;
+  $('check-word-limit').hidden = !reached || demo || stopped;
+  $('word-label').textContent = wordLabels[audienceUsed] || `מילה ${audienceUsed + 1} מתוך ${audienceLimit}`;
+  $('word-hint').textContent = demo ? 'סבב לדוגמה. המילים לא יישמרו.' : `מכסה לסבב: ${audienceLimit}. שולחים מילה אחת בכל פעם, עד 28 תווים. אל תכללו פרטים אישיים.`;
   $('thanks').hidden = audienceUsed === 0;
-  $('thanks').textContent = demo ? (audienceUsed === 3 ? '✓ כך נראה הסיום. לא נשמרו מילים.' : `✓ הדגמה: ${audienceUsed} מתוך 3. אפשר להמשיך.`) :
-    (stopped && audienceUsed > 0 && audienceUsed < 3 ? `✓ מספר מילים שנשלחו: ${audienceUsed}.` : progressLabels[audienceUsed]);
-  status(stopped ? errors[data.closed ? 'CLOSED' : 'FULL'] : '');
+  $('thanks').textContent = demo ? (reached ? '✓ כך נראה הסיום. לא נשמרו מילים.' : `✓ הדגמה: ${audienceUsed} מתוך 3. אפשר להמשיך.`) :
+    stopped || audienceUsed > audienceLimit ? `✓ מספר מילים שנשלחו: ${audienceUsed}.` :
+    audienceLimit === 3 ? progressLabels[audienceUsed] : `✓ נשלחו ${audienceUsed} מתוך ${audienceLimit}.${reached ? ' הגעתם למכסה.' : ''}`;
+  status(stopped ? errors[data.closed ? 'CLOSED' : 'FULL'] : reached && !demo && audienceUsed > audienceLimit ? errors.PARTICIPANT_LIMIT : '');
 }
 async function join() {
   $('retry-join').hidden = true;
+  $('check-word-limit').hidden = true;
   status();
   try {
     const data = await request('join', { room, voter: voterId() });
@@ -166,6 +173,9 @@ function moderationView() {
   for (const li of existing.values()) li.remove();
 }
 function update(data) {
+  const previous = snapshot?.wordLimit ?? 3;
+  const edit = $('limit-edit');
+  if (edit && (document.activeElement !== edit && edit.valueAsNumber === previous)) edit.value = data.wordLimit ?? 3;
   snapshot = data;
   words = data.words;
   $('question-stage').textContent = data.prompt;
@@ -362,7 +372,9 @@ $('create')?.addEventListener('submit', async e => {
   const password = $('display-new').value;
   const key = $('key').value.trim().toLowerCase();
   if (!/^[a-f0-9]{48}$/.test(key)) { status(errors.HOST); return; }
-  createAttempt = createAttempt?.prompt === prompt && createAttempt?.password === password ? createAttempt : { room: randomHex(12), join: randomHex(12), prompt, password };
+  const wordLimit = $('limit-new').valueAsNumber;
+  if (!validWordLimit(wordLimit)) { status(errors.LIMIT); return; }
+  createAttempt = createAttempt?.prompt === prompt && createAttempt?.password === password && createAttempt?.wordLimit === wordLimit ? createAttempt : { room: randomHex(12), join: randomHex(12), prompt, password, wordLimit };
   button.disabled = true;
   status('פותח את הסבב…');
   try {
@@ -394,7 +406,7 @@ $('unlock')?.addEventListener('submit', async e => {
 });
 $('vote')?.addEventListener('submit', async e => {
   e.preventDefault();
-  if (sending || audienceUsed >= 3) return;
+  if (sending || audienceUsed >= audienceLimit) return;
   const button = e.currentTarget.querySelector('button');
   const input = $('word');
   const word = input.value.trim();
@@ -417,6 +429,7 @@ $('vote')?.addEventListener('submit', async e => {
   } finally { button.disabled = false; sending = false; }
 });
 $('retry-join')?.addEventListener('click', join);
+$('check-word-limit')?.addEventListener('click', join);
 $('copy-link')?.addEventListener('click', async () => {
   const input = $('share-link');
   try { await navigator.clipboard.writeText(input.value); status('הקישור הועתק'); }
@@ -428,7 +441,7 @@ function managerMode(mode) {
   $('management-loading').hidden = mode !== 'loading';
   $('management-gate').hidden = mode !== 'gate';
   $('management-controls').hidden = !managerReady;
-  if (managerReady) { $('link-row').hidden = false; moderationView(); }
+  if (managerReady) { $('link-row').hidden = false; $('limit-edit').value = snapshot?.wordLimit ?? 3; moderationView(); }
   else $('moderate-words').replaceChildren();
 }
 function lockManagement() { saveManager(''); managerMode('gate'); }
@@ -479,6 +492,16 @@ $('export-words')?.addEventListener('click', async () => {
     status('קובץ המילים מוכן להורדה.');
   } catch(err) { if(err?.message==='MANAGER_AUTH') lockManagement(); status(explain(err)); }
   finally { button.disabled = words.length === 0; }
+});
+$('limit-management')?.addEventListener('submit', async e => {
+  e.preventDefault();
+  if (!managerReady || mutating) return;
+  const wordLimit = $('limit-edit').valueAsNumber;
+  if (!validWordLimit(wordLimit)) { status(errors.LIMIT); return; }
+  const button = e.currentTarget.querySelector('button');
+  button.disabled = true;
+  try { await change('setWordLimit', {wordLimit}, 'מכסת המילים עודכנה.'); }
+  finally { button.disabled = false; }
 });
 $('close-room')?.addEventListener('click', () => {
   if (grant && managerReady && confirm('לסגור את הסבב? לא יהיה אפשר לשלוח תשובות נוספות.')) void change('close', {}, 'הסבב נסגר. הענן נשאר בתצוגה.');

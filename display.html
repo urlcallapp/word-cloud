@@ -11,9 +11,9 @@
   <meta property="og:description" content="שאלה אחת. המילים של כולם.">
   <meta property="og:image" content="https://urlcallapp.github.io/word-cloud/preview.png">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=20261218-5">
+  <link rel="stylesheet" href="./style.css?v=20261218-6">
   <title>תצוגה | ענן מילים</title>
-  <script type="module" src="./app.js?v=20261218-5"></script>
+  <script type="module" src="./app.js?v=20261218-6"></script>
 </head>
 <body>
 <header class="top">
@@ -82,6 +82,12 @@
       <div class="link-row" id="display-row" hidden>
         <label for="display-link">קישור למסך המוגן (ללא הסיסמה)</label><input id="display-link" readonly dir="ltr" spellcheck="false">
       </div>
+      <form id="limit-management" class="limit-controls">
+        <label for="limit-edit">מילים למשתתף (לכל כרטיסיית דפדפן)</label>
+        <input id="limit-edit" type="number" inputmode="numeric" min="1" max="200" step="1" value="3" required>
+        <p class="hint">שינוי ההגבלה לא מוחק מילים שכבר נשלחו.</p>
+        <button type="submit" class="secondary">שמירת ההגבלה</button>
+      </form>
       <details id="moderate" open hidden>
         <summary>ניהול מילים</summary>
         <button type="button" id="export-words" class="secondary export-words" disabled>ייצוא מילים (CSV)</button>

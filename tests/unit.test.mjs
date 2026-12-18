@@ -29,7 +29,7 @@ test('requires host key, uses distinct IDs and idempotent creation, stores no pl
 });
 test('entry can submit but cannot obtain display ID, counts or words; display enforces password', () => {
   const env=setup(); const {grant}=env.call('create',args);
-  assert.deepEqual(env.call('join',{room:join}),{ok:true,prompt,closed:false,full:false});
+  assert.deepEqual(env.call('join',{room:join}),{ok:true,prompt,wordLimit:3,closed:false,full:false});
   assert.equal(code(env,'join',{room}),'ROOM');
   assert.equal(code(env,'read',{room}),'AUTH');
   assert.equal(code(env,'read',{room:join,grant}),'ROOM');
@@ -296,4 +296,31 @@ test('display polls share the cache and observe writes and deletions without wai
   assert.equal(env.reads(),updated);
   assert.equal(env.call('deleteSession',{room,manager:host(env)}).ok,true);
   assert.equal(code(env,'read',{room,grant}),'ROOM');
+});
+
+test('the host can create and update a per-room word limit with legacy default 3', () => {
+  const env = setup();
+  for (const wordLimit of [0,201,1.5,'2',null]) assert.equal(code(env,'create',{...args,wordLimit}),'LIMIT');
+  const {grant} = env.call('create', {...args,wordLimit:2});
+  assert.equal(env.call('join',{room:join,voter}).wordLimit,2);
+  const send = (slot,word) => env.call('vote',{room:join,voter,slot,word});
+  assert.equal(send(1,'one').used,1);
+  assert.equal(send(2,'two').used,2);
+  assert.equal(send(3,'three').code,'PARTICIPANT_LIMIT');
+  assert.equal(code(env,'setWordLimit',{room,grant,wordLimit:4}),'MANAGER_AUTH');
+  const manager = host(env);
+  assert.equal(code(env,'setWordLimit',{room,manager,wordLimit:4}),'AUTH');
+  const edit = wordLimit => env.call('setWordLimit',{room,manager,grant,wordLimit});
+  assert.equal(edit(1).total,2);
+  assert.equal(env.call('read',{room,grant}).wordLimit,1);
+  assert.equal(send(2,'two').ok,true); // Idempotent retry even when the old slot exceeds the current cap.
+  assert.equal(send(3,'three').code,'PARTICIPANT_LIMIT');
+  assert.equal(edit(4).wordLimit,4);
+  assert.equal(send(3,'three').used,3);
+  assert.equal(send(4,'four').used,4);
+  assert.equal(send(5,'five').code,'PARTICIPANT_LIMIT');
+  const legacyRoom=hexId(5), legacyJoin=hexId(6);
+  env.call('create',{...args,room:legacyRoom,join:legacyJoin});
+  const legacy=JSON.parse(env.rows[2][1]); delete legacy.wordLimit; env.rows[2][1]=JSON.stringify(legacy);
+  assert.equal(env.call('join',{room:legacyJoin}).wordLimit,3);
 });
