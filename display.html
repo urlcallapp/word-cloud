@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="ענן מילים חי: שולחים מילה מהטלפון ורואים את התשובות ביחד.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="ענן מילים | Word Cloud">
+  <meta property="og:description" content="שאלה אחת. המילים של כולם.">
+  <meta property="og:image" content="https://urlcallapp.github.io/word-cloud/preview.png">
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./style.css">
+  <title>תצוגה | ענן מילים</title>
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+<header class="top">
+  <div class="wrap top-inner">
+    <a class="brand" href="./"><img src="./favicon.svg" width="38" height="38" alt=""><span>ענן מילים</span></a>
+    <span class="brand-en" lang="en" dir="ltr">WORD CLOUD</span>
+  </div>
+</header>
+<main class="wrap" id="main">
+  <noscript>כדי להשתמש בענן המילים, צריך להפעיל JavaScript.</noscript>
+  <section id="gate" class="card narrow" hidden>
+    <p class="eyebrow">מסך תצוגה</p>
+    <h1>הענן מוגן בסיסמה</h1>
+    <p class="lede">הזינו את הסיסמה שבחר המנחה.</p>
+    <form id="unlock">
+      <label for="password">סיסמת תצוגה</label>
+      <input id="password" type="password" autocomplete="current-password" required minlength="6" maxlength="64">
+      <button class="primary" type="submit">פתיחת התצוגה</button>
+    </form>
+  </section>
+  <section id="stage" hidden>
+    <div class="stage-title">
+      <div>
+        <p class="eyebrow" id="stage-label">מסך תצוגה</p>
+        <h1 id="question-stage" dir="auto">טוען את השאלה…</h1>
+      </div>
+      <div class="stage-controls" id="stage-controls">
+        <button type="button" id="copy-link" class="primary">העתקת קישור השתתפות</button>
+        <button type="button" id="close-room" class="secondary" hidden>סגירת הסבב</button>
+      </div>
+    </div>
+    <div class="stage-grid">
+    <div class="cloud-card">
+      <div class="cloud-meta"><span class="state"><span class="dot" aria-hidden="true"></span><span id="cloud-state">ממתין</span></span><span id="count">0 תגובות</span></div>
+      <div id="cloud" class="cloud" aria-hidden="true"></div>
+      <p id="empty-cloud" class="empty" hidden>המילים יופיעו כאן</p>
+      <ul id="accessible-words" class="sr-only" aria-label="המילים בענן, לפי שכיחות"></ul>
+    </div>
+      <aside class="qr-card" aria-labelledby="qr-title">
+        <p class="eyebrow" id="qr-title">מצטרפים מהטלפון</p>
+        <img id="qr-image" alt="קוד QR לדף המשתתפים" width="164" height="164" hidden>
+        <a id="entry-direct" class="secondary-link" href="./entry.html" target="_blank" rel="noopener noreferrer">פתיחת דף המשתתפים</a>
+      </aside>
+    </div>
+    <div class="link-row" id="link-row" hidden>
+      <label for="share-link">קישור להשתתפות</label><input id="share-link" readonly dir="ltr" spellcheck="false">
+    </div>
+    <div class="link-row" id="display-row" hidden>
+      <label for="display-link">קישור למסך המוגן (ללא הסיסמה)</label><input id="display-link" readonly dir="ltr" spellcheck="false">
+    </div>
+    <details id="moderate" hidden><summary>ניהול מילים</summary><ul id="moderate-words" class="moderate-words"></ul></details>
+    <p class="hint" id="cloud-limit" hidden></p>
+    <p class="hint" id="stage-hint">שתפו את קישור ההשתתפות או את קוד ה־QR.</p>
+    <a class="secondary-link" href="./">לסבבים</a>
+  </section>
+  <p id="status" class="notice status" role="status" aria-live="polite" hidden></p>
+  <footer><span>ענן מילים</span><span>קלט בעברית ובאנגלית</span></footer>
+</main>
+</body>
+</html>
