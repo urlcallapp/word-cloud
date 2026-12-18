@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>Word Cloud Bridge</title></head>
+<body data-origin="<?= origin ?>" data-nonce="<?= nonce ?>">
+<script>
+'use strict';
+const {origin, nonce} = document.body.dataset;
+if (window.top !== window) {
+  window.addEventListener('message', (event) => {
+    const message = event.data;
+    if (event.source !== window.top || event.origin !== origin || !message || message.type !== 'cloud:request' || message.nonce !== nonce || typeof message.id !== 'string') return;
+    const respond = (result) => window.top.postMessage({ type: 'cloud:response', nonce, id: message.id, result }, origin);
+    google.script.run.withSuccessHandler(respond).withFailureHandler(() => respond({ok: false, code: 'ERROR'})).cloudRequest(message.op, message.args);
+  });
+  window.top.postMessage({ type: 'cloud:ready', nonce }, origin);
+}
+</script>
+</body>
+</html>

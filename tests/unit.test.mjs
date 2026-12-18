@@ -1,0 +1,151 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { setup } from './mock.mjs';
+import { bridgeOrigin, scriptEndpoint } from '../transport.js';
+import { qrImage } from '../qr.js';
+const room = 'c'.repeat(24), join='d'.repeat(24), key='a'.repeat(48), voter='e'.repeat(24), prompt='מה נותן לכם אנרגיה?', password='example pass';
+const args={room, join, key, password, prompt};
+const code=(env,op,input)=>env.call(op,input).code;
+const hexId=n=>n.toString(16).padStart(24,'0');
+const vote=(env,word,id=voter,target=join)=>env.call('vote',{room:target,voter:id,word});
+
+test('requires host key, uses distinct IDs and idempotent creation, stores no plaintext credential', () => {
+  const env=setup();
+  assert.equal(code(env,'create',{...args,key:'d'.repeat(48)}),'HOST');
+  assert.equal(code(env,'create',{...args,join:room}),'INVALID');
+  assert.equal(code(env,'create',{...args,prompt:'\u202Efoo'}),'PROMPT');
+  assert.equal(code(env,'create',{...args,password:'12'}),'PASSWORD_FORMAT');
+  const created=env.call('create',args);
+  assert.match(created.grant,/^[a-f0-9]{64}$/);
+  assert.equal(created.words,undefined);
+  assert.equal(env.writes(),1);
+  assert.equal(env.flushes(),1);
+  assert.equal(env.call('create',args).grant,created.grant);
+  assert.equal(code(env,'create',{...args,password:'another pass'}),'INVALID');
+  assert.equal(env.writes(),1);
+  for(const secret of [created.grant,password,key]) assert.ok(!JSON.stringify(env.rows).includes(secret));
+});
+test('entry can submit but cannot obtain display ID, counts or words; display enforces password', () => {
+  const env=setup(); const {grant}=env.call('create',args);
+  assert.deepEqual(env.call('join',{room:join}),{ok:true,prompt,closed:false,full:false});
+  assert.equal(code(env,'join',{room}),'ROOM');
+  assert.equal(code(env,'read',{room}),'AUTH');
+  assert.equal(code(env,'read',{room:join,grant}),'ROOM');
+  assert.equal(code(env,'read',{room,grant:'f'.repeat(64)}),'AUTH');
+  assert.equal(code(env,'unlock',{room:join,password}),'ROOM');
+  assert.equal(code(env,'unlock',{room,password:'wrong pass'}),'AUTH');
+  assert.equal(env.call('unlock',{room,password}).grant,grant);
+  assert.equal(env.call('read',{room,grant}).ok,true);
+});
+test('five failed password attempts trigger a per-session minute limit', () => {
+  const env=setup(); env.call('create',args);
+  for(let i=0;i<5;i++) assert.equal(code(env,'unlock',{room,password:'bad pass'}),'AUTH');
+  assert.equal(code(env,'unlock',{room,password}),'AUTH_RATE');
+  env.fastForward(60000);
+  assert.equal(env.call('unlock',{room,password}).ok,true);
+});
+test('single anonymous submission + idempotent retry, aggregates Hebrew and English', () => {
+  const env=setup(); const {grant}=env.call('create',args);
+  assert.equal(vote(env,'  קפה קר  ').ok,true);
+  assert.equal(vote(env,'  קפה קר  ').ok,true);
+  assert.equal(vote(env,'tea').code,'ALREADY');
+  for(const [i,word] of ['Coffee','COFFEE','קפה קר','ספורט'].entries()) assert.equal(vote(env,word,hexId(i)).ok,true);
+  const data=env.call('read',{room,grant});
+  assert.equal(data.total,5);
+  assert.deepEqual(Object.fromEntries(data.words.map(x=>[x.word,x.count])),{'קפה קר':2,coffee:2,'ספורט':1});
+  assert.ok(!JSON.stringify(env.rows).includes(voter));
+});
+test('moderation needs an authorized display, removes matching votes and blocks recurrence in that session', () => {
+  const env=setup(); const {grant}=env.call('create',args);
+  vote(env,'coffee'); vote(env,'Coffee',hexId(1)); vote(env,'מוזיקה',hexId(2));
+  assert.equal(code(env,'remove',{room,word:'coffee'}),'AUTH');
+  assert.equal(code(env,'remove',{room:join,word:'coffee',grant}),'ROOM');
+  assert.equal(code(env,'remove',{room,word:'coffee',grant:'f'.repeat(64)}),'AUTH');
+  const response=env.call('remove',{room,word:'COFFEE',grant});
+  assert.equal(response.total,1); assert.deepEqual(response.words,[{word:'מוזיקה',count:1}]);
+  assert.ok(!JSON.stringify(env.rows).includes('coffee'));
+  assert.equal(vote(env,'coffee',hexId(3)).code,'REMOVED');
+  assert.equal(vote(env,'Tea').code,'ALREADY');
+  assert.equal(env.call('remove',{room,word:'coffee',grant}).total,1);
+});
+test('starts fully isolated rounds with separate entry, credentials and cloud', () => {
+  const env=setup(); const {grant}=env.call('create',args);
+  const next={...args,room:hexId(2),join:hexId(12),password:'another pass',prompt:'Another session?'};
+  const grant2=env.call('create',next).grant;
+  assert.notEqual(grant,grant2);
+  assert.equal(code(env,'create',{...next,room:hexId(3)}),'INVALID');
+  assert.equal(code(env,'read',{room:next.room,grant}),'AUTH');
+  assert.equal(code(env,'unlock',{room:next.room,password}),'AUTH');
+  vote(env,'coffee'); env.call('remove',{room,grant,word:'coffee'});
+  assert.equal(env.call('join',{room:next.join}).prompt,'Another session?');
+  assert.equal(vote(env,'coffee',voter,next.join).ok,true);
+  assert.deepEqual(env.call('read',{room:next.room,grant:grant2}).words,[{word:'coffee',count:1}]);
+  assert.deepEqual(env.call('read',{room,grant}).words,[]);
+});
+test('restricts word characters, uses formula-free storage, ignores unknown operations', () => {
+  const env=setup(); env.call('create',{...args,prompt:'=example'});
+  for(const word of ['=SUM(1,2)','<x>','one\ntwo','foo\tbar','🙂','-first','a'.repeat(29),'https://example.com','abc\u202e','a\u200b']) assert.equal(vote(env,word).code,'WORD',word);
+  for(const op of ['rooms_','write_','toString','debug']) assert.equal(code(env,op,{room}),'INVALID');
+  assert.equal(code(env,'join',{room:[room]}),'INVALID');
+  assert.equal(code(env,'vote',null),'INVALID');
+  assert.equal(env.writes(),1);
+  assert.ok(env.rows[1][0].startsWith('r_'));
+  assert.ok(env.rows[1][1].startsWith('{'));
+});
+test('close needs display grant, is idempotent, and stops submissions', () => {
+  const env=setup(); const {grant}=env.call('create',args);
+  vote(env,'מוזיקה');
+  assert.equal(code(env,'close',{room,grant:'c'.repeat(64)}),'AUTH');
+  assert.equal(env.call('close',{room,grant}).closed,true);
+  assert.equal(env.call('close',{room,grant}).ok,true);
+  assert.equal(env.call('read',{room,grant}).words[0].word,'מוזיקה');
+  assert.equal(vote(env,'other',hexId(1)).code,'CLOSED');
+  assert.equal(env.writes(),3);
+});
+test('caps 200 submissions, 16 sessions, and lets expired slots be reused', () => {
+  const env=setup();
+  for(let i=0;i<16;i++) assert.equal(env.call('create',{...args,room:hexId(i),join:hexId(i+100)}).ok,true);
+  assert.equal(code(env,'create',args),'ROOM_LIMIT');
+  for(let i=0;i<200;i++) assert.equal(vote(env,`word ${i}`,hexId(i),hexId(100)).ok,true);
+  const access=env.call('unlock',{room:hexId(0),password}).grant;
+  assert.equal(env.call('read',{room:hexId(0),grant:access}).full,true);
+  assert.equal(vote(env,'extra',hexId(200),hexId(100)).code,'FULL');
+  for(let i=0;i<200;i++) assert.equal(env.call('remove',{room:hexId(0),grant:access,word:`word ${i}`}).ok,true);
+  assert.ok(env.rows[1][1].length < 50000);
+  env.fastForward(24*3600000);
+  assert.equal(code(env,'join',{room:hexId(100)}),'ROOM');
+  assert.equal(env.call('create',args).ok,true);
+});
+test('reports setup/busy without writes and allows only expected framing/deployment URLs', () => {
+  const env=setup(); env.setLock(false);
+  assert.equal(code(env,'create',args),'BUSY'); assert.equal(env.writes(),0);
+  assert.equal(code(setup({APP_SPREADSHEET_ID:''}),'join',{room}),'SETUP');
+  const nonce='0'.repeat(32);
+  assert.equal(env.context.doGet({parameter:{nonce:'fake'}}),'Word Cloud bridge');
+  assert.equal(env.context.doGet({parameter:{nonce}}).origin,'https://owner.github.io');
+  assert.equal(env.context.doGet({parameter:{nonce}}).mode,'ALLOWALL');
+  assert.equal(setup({PAGES_ORIGIN:'https://owner.github.io.bad.example'}).context.doGet({parameter:{nonce}}),'Word Cloud bridge');
+  assert.equal(scriptEndpoint('https://script.google.com/macros/s/EXAMPLE_ABC-def/exec').origin,'https://script.google.com');
+  for(const url of ['https://script.google.com/macros/s/EXAMPLE/dev','https://script.google.com.example/macros/s/abc/exec','https://script.google.com/macros/s/id/exec?a=b','https://x@script.google.com/macros/s/id/exec']) assert.throws(() => scriptEndpoint(url));
+  for(const origin of ['https://script.google.com','https://script.googleusercontent.com','https://example-script.googleusercontent.com']) assert.ok(bridgeOrigin(origin));
+  for(const origin of ['null','http://script.google.com','https://not-script.googleusercontent.com.evil','https://script.google.com/path','https://script.google.com:81']) assert.ok(!bridgeOrigin(origin));
+});
+test('isolated entry URLs encode to distinct offline QR images', () => {
+  const first=qrImage('https://owner.github.io/word-cloud/entry.html?session='+join);
+  const second=qrImage('https://owner.github.io/word-cloud/entry.html?session='+room);
+  assert.match(first,/^data:image\/gif;base64,[a-zA-Z0-9+/=]+$/); assert.notEqual(first,second);
+});
+
+test('only an authorized host creates the private app-owned Sheet, once', () => {
+  const env=setup({APP_SPREADSHEET_ID:'',SPREADSHEET_ID:'oldPrivateWorkbook'});
+  assert.equal(code(env,'join',{room:join}),'SETUP');
+  assert.equal(code(env,'create',{...args,key:'z'.repeat(48)}),'HOST');
+  assert.equal(env.writes(),0);
+  assert.equal(env.call('create',args).ok,true);
+  assert.equal(env.props.APP_SPREADSHEET_ID,'testSheetIdentifier');
+  assert.equal(env.props.SPREADSHEET_ID,undefined);
+  assert.deepEqual(env.rows[0],['Room ID','Room data']);
+  assert.equal(env.writes(),2);
+  assert.equal(env.call('create',args).ok,true);
+  assert.equal(env.writes(),2);
+});
